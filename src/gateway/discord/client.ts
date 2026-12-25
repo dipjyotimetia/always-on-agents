@@ -107,9 +107,15 @@ export class DiscordClient {
     }
   }
 
-  /** Change a message the bot has posted. */
-  async edit(channelId: string, messageId: string, body: Record<string, unknown>, signal: AbortSignal): Promise<void> {
-    for (let pauses = 0; ; pauses++) {
+  /** Change a message the bot has posted, unless it is no longer wanted by the time Discord takes it. */
+  async edit(
+    channelId: string,
+    messageId: string,
+    body: Record<string, unknown>,
+    signal: AbortSignal,
+    wanted: () => boolean = () => true,
+  ): Promise<void> {
+    for (let pauses = 0; wanted(); pauses++) {
       try {
         await this.call("PATCH", `/channels/${channelId}/messages/${messageId}`, body, signal);
         return;

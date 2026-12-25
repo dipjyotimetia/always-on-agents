@@ -137,7 +137,10 @@ export class ReleaseWatcher {
     try {
       return await listReleases(this.fetcher);
     } catch (error) {
-      throw new Error(`the release notes could not be read: ${errorMessage(error)}`, { cause: error });
+      throw new Error(
+        `the release notes could not be read, and they say whether a release opens your current data: ${errorMessage(error)}`,
+        { cause: error },
+      );
     }
   }
 

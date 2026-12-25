@@ -71,7 +71,7 @@ const CORE: readonly RuntimeTool[] = [
   {
     name: "write_memory",
     description:
-      "Write an agent memory note, replacing the file. Start it with a # title and one line that says what it covers. notes/profile.md holds what you know about the operator and is part of every prompt.",
+      "Write an agent memory note, replacing the file: read a note that exists first, and keep what still holds. Start it with a # title and one line that says what it covers. notes/profile.md holds what you know about the operator and is part of every prompt.",
     shape: { path: z.string(), content: z.string() },
   },
   {

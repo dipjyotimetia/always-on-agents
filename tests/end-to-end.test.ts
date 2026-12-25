@@ -370,7 +370,7 @@ describe("the installed agent", () => {
       shelf.end();
       shelf.down = 502;
       expect(await count()).toContain("not available");
-      expect(JSON.stringify(await problem())).toContain("you need not sign in again");
+      expect(JSON.stringify(await problem())).toContain("asked again with the next run");
       shelf.down = undefined;
       expect(await count()).toContain("There are 41 books.");
 

@@ -168,7 +168,9 @@ describe("release watcher", () => {
       url.includes("api.github.com") ? Promise.resolve(new Response("", { status: 403 })) : page(url);
     const status = await watcher("0.1.0", limited, "executable").check(now);
     expect(status).toMatchObject({ latest: "0.2.0", available: true, checkedAt: new Date(now).toISOString() });
-    expect(status.error).toContain("release notes could not be read: GitHub is limiting requests");
+    expect(status.error).toContain(
+      "release notes could not be read, and they say whether a release opens your current data: GitHub is limiting",
+    );
   });
 
   it("says that nothing has been released", async () => {

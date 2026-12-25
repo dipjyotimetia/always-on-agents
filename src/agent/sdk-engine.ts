@@ -1,3 +1,6 @@
+import type { Config } from "../core/config.js";
+import { ANTHROPIC_API } from "../core/config-checks.js";
+import { log } from "../ops/log.js";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { query, type HookCallback, type McpServerConfig, type Options } from "@anthropic-ai/claude-agent-sdk";
@@ -86,6 +89,8 @@ type SdkRun = {
   links: SeenLinks;
   decisions: Decisions;
   effects: RunEffects;
+  /** See ToolContext. */
+  memoryRead: Map<string, string>;
 };
 
 /** What this run works with: the agent and task it is for, its policy, and whether its session is trusted. */
@@ -125,6 +130,7 @@ async function openRun(opts: SdkRunOptions, routine: SdkRun["routine"]): Promise
     guard,
     links: eventLinks(events),
     decisions,
+    memoryRead: shownWhole(opts.config.memoryDir),
     effects: {},
   };
 }
@@ -140,7 +146,7 @@ export async function runSdkAgent(given: SdkRunOptions): Promise<RunResult> {
   const session = loadSdkSession(db, inboxId, sessionKey);
   const run = await openRun(opts, preflight.kind === "run" ? preflight.routine : undefined);
   const { agent, fresh } = run;
-  const model = claudeModel(agent) ?? config.anthropicModel;
+  const model = claudeModel(agent, config) ?? config.anthropicModel;
   opts.runSpan?.set({
     "nightporter.tainted": run.taint.value,
     "gen_ai.provider.name": "anthropic",
@@ -217,13 +223,21 @@ export async function runSdkAgent(given: SdkRunOptions): Promise<RunResult> {
   return commitRun(run, conversation, prompt, earlier);
 }
 
+/** Models said once to be ignored. */
+const ignored = new Set<string>();
+
 /** The model an agent file names. For one of another provider the main model answers, as in the native engine without its key. */
-function claudeModel(agent: AgentDefinition | undefined): string | undefined {
+function claudeModel(agent: AgentDefinition | undefined, config: Config): string | undefined {
   const model = agent?.model;
-  if (!model) return undefined;
+  // A gateway has names of its own.
+  if (!model || config.anthropicBaseUrl !== ANTHROPIC_API) return model;
   // OpenRouter's names begin with the vendor.
   const provider = providerForModel(model) ?? (model.includes("/") ? "openrouter" : "anthropic");
-  return provider === "anthropic" ? model : undefined;
+  if (provider === "anthropic") return model;
+  if (!ignored.has(model))
+    log.warn("agent.model_ignored", { agent: agent.name, model, reason: "ENGINE=claude-agent-sdk runs Claude only" });
+  ignored.add(model);
+  return undefined;
 }
 
 function loadSdkSession(
@@ -258,7 +272,7 @@ function offeredTools(run: SdkRun, signal: AbortSignal): RuntimeToolset {
       eventIds: opts.events.map((event) => event.id),
       plugins: services.plugins,
       meanings: services.meanings,
-      memoryRead: shownWhole(opts.config.memoryDir),
+      memoryRead: run.memoryRead,
     },
     services,
     agents: run.agents,
@@ -349,6 +363,7 @@ function queryOptions(run: SdkRun, toolset: RuntimeToolset, calls: SdkToolLog): 
       ...checks,
       inboxId,
       grants: decisions.grants,
+      memoryRead: run.memoryRead,
       ...(services.browser ? { browser: services.browser } : {}),
       onDeferred: (id) => {
         effects.deferredId = id;
@@ -364,7 +379,7 @@ function queryOptions(run: SdkRun, toolset: RuntimeToolset, calls: SdkToolLog): 
           description: item.description,
           prompt: item.prompt,
           ...(item.tools ? { tools: sdkTools(item.tools, toolset.forSubagents) } : {}),
-          model: claudeModel(item) ?? "inherit",
+          model: claudeModel(item, opts.config) ?? "inherit",
           ...(item.maxTurns ? { maxTurns: item.maxTurns } : {}),
         },
       ]),

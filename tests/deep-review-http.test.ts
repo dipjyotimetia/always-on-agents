@@ -209,7 +209,7 @@ describe("an OAuth sign-in in progress", () => {
 
     // Now it has tokens, which the server refuses and which cannot be refreshed.
     for (const [answer, says] of [
-      [{ status: 503, body: { error: "server_error" } }, "you need not sign in again"],
+      [{ status: 503, body: { error: "server_error" } }, "asked again with the next run"],
       [{ status: 400, body: { error: "invalid_grant" } }, "Connect this server from the control UI"],
     ] as const) {
       refresh = () => answer;

@@ -1,5 +1,16 @@
 import { execFile } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { hostname } from "node:os";
 import path from "node:path";
 import type { Config } from "../core/config.js";
 import type { CheckpointDetail, CheckpointFile, CheckpointRow } from "../http/ui/types.js";
@@ -78,20 +89,37 @@ function markRunning(config: Config, pid: number | undefined): string | undefine
   if (pid === undefined || !existsSync(storeDir(config))) return undefined;
   const mark = path.join(storeDir(config), `running-${pid}`);
   try {
-    writeFileSync(mark, "");
+    writeFileSync(mark, processSpace());
     return mark;
   } catch {
     return undefined; // a full disk: git says so itself
   }
 }
 
-/** Whether a git started here still runs, also one that outlived its Nightporter. Drops the marks of those that ended. */
-function gitRuns(config: Config): boolean {
-  const pids = namesIn(storeDir(config)).flatMap((name) => RUNNING.exec(name)?.[1] ?? []);
-  const live = pids.filter((pid) => processAlive(Number(pid)));
-  for (const pid of pids)
-    if (!live.includes(pid)) rmSync(path.join(storeDir(config), `running-${pid}`), { force: true });
-  return live.length > 0;
+/** Where a process id means the same process: another container on the same volume counts its own. */
+function processSpace(): string {
+  try {
+    return readlinkSync("/proc/self/ns/pid");
+  } catch {
+    return hostname();
+  }
+}
+
+/**
+ * Whether every git named in the store was started here and has ended. No name at all proves nothing: an
+ * earlier version names none, and it may still be at work.
+ */
+function allEnded(config: Config): boolean {
+  const marks = namesIn(storeDir(config)).filter((name) => RUNNING.test(name));
+  const ended = (name: string) => {
+    try {
+      const space = readFileSync(path.join(storeDir(config), name), "utf8");
+      return space === processSpace() && !processAlive(Number(RUNNING.exec(name)?.[1]));
+    } catch {
+      return true; // it ended just now
+    }
+  };
+  return marks.length > 0 && marks.every(ended);
 }
 
 /**
@@ -263,7 +291,7 @@ const CHECKPOINT_LOCK = /^(index|HEAD|main|master)\.lock$/;
  * checkpoint would fail on its locks, and the half-written copy of a large file stays for each try.
  */
 function clearLeftovers(config: Config): void {
-  const dead = !gitRuns(config);
+  const dead = allEnded(config);
   const objects = path.join(storeDir(config), "objects");
   const kinds: [dir: string, leftover: RegExp][] = [
     [storeDir(config), /\.lock$/],
@@ -277,6 +305,15 @@ function clearLeftovers(config: Config): void {
       const limit = dead && CHECKPOINT_LOCK.test(name) ? DEAD_MS : STALE_MS;
       if (stat?.isFile() && Date.now() - stat.mtimeMs > limit) rmSync(file, { force: true });
     }
+  }
+  // Once no lock is left to explain. No git call takes as long as the time limit, wherever it was started.
+  const locked = [storeDir(config), checkpointRefs(config)].some((dir) =>
+    namesIn(dir).some((n) => CHECKPOINT_LOCK.test(n)),
+  );
+  for (const name of namesIn(storeDir(config)).filter((item) => RUNNING.test(item))) {
+    const file = path.join(storeDir(config), name);
+    const old = Date.now() - (statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) > STALE_MS;
+    if (old || (dead && !locked)) rmSync(file, { force: true });
   }
 }
 

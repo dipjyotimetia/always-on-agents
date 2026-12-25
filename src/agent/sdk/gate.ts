@@ -38,8 +38,9 @@ import { ALWAYS_DEFERS, CORE_TOOLS, MEMORY_PATH_TOOLS, PARENT_ONLY } from "../to
 import type { SeenLinks } from "../seen-links.js";
 import { argText } from "../catalog/define.js";
 import type { SavedOutput } from "./saved-output.js";
+import { markRead } from "../../memory/store.js";
 import type { SdkToolLog } from "./tool-log.js";
-import { listsTool, READ_TOOLS, sdkToolName, WRITE_TOOLS } from "./tool-names.js";
+import { listsTool, MCP_RESOURCE_TOOLS, READ_TOOLS, sdkToolName, WRITE_TOOLS } from "./tool-names.js";
 
 /*
  * Every call the SDK wants to make passes here twice: the PreToolUse hook sees all of them and
@@ -295,6 +296,7 @@ export function readsUntrusted(name: string, config: Config): boolean {
     name.startsWith("mcp__") ||
     name === "WebFetch" ||
     name === "WebSearch" ||
+    MCP_RESOURCE_TOOLS.has(name) ||
     name === "read_email_attachment" ||
     (BROWSER_TOOLS.has(name) && name !== "browser_screenshot" && name !== "browser_close")
   );
@@ -417,6 +419,8 @@ export function createPermissionGate(opts: {
   browser?: BrowserManager;
   guard: <T>(work: () => T) => T;
   grants: Map<string, string>;
+  /** The versions of memory files this run has seen (see ToolContext). */
+  memoryRead?: Map<string, string>;
   onDeferred: (id: string) => void;
   agentTools?: readonly string[] | undefined;
   folders?: Map<string, string>;
@@ -451,6 +455,9 @@ export function createPermissionGate(opts: {
       opts.grants.delete(key);
       opts.calls?.approved(options.toolUseID);
       opts.guard(() => markDeferredExecuted(opts.db, granted, { executedBy: "claude-agent-sdk" }));
+      // The operator saw what it says and approved replacing the note, which this run need not have read.
+      if (name === "write_memory" && opts.memoryRead && typeof input["path"] === "string")
+        markRead(opts.memoryRead, opts.config.memoryDir, input["path"]);
       await saveBefore(opts.config, name, input);
       if (readsUntrusted(name, opts.config)) opts.taint.value = true;
       return { behavior: "allow" };

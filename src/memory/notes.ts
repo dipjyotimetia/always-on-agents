@@ -147,9 +147,13 @@ export function memoryPrefix(memoryDir: string): string {
 
 /** The files that memoryPrefix shows whole, each with its version: a run need not read them to change them. */
 export function shownWhole(memoryDir: string): Map<string, string> {
-  if (!memoryFileExists(memoryDir, PROFILE_FILE)) return new Map();
-  const text = readMemoryFile(memoryDir, PROFILE_FILE);
-  return new Map(bodyOf(text).length > PROFILE_LIMIT ? [] : [[PROFILE_FILE, memoryVersion(text)]]);
+  try {
+    if (!memoryFileExists(memoryDir, PROFILE_FILE)) return new Map();
+    const text = readMemoryFile(memoryDir, PROFILE_FILE);
+    return new Map(bodyOf(text).length > PROFILE_LIMIT ? [] : [[PROFILE_FILE, memoryVersion(text)]]);
+  } catch {
+    return new Map(); // linked from elsewhere, or not readable: memoryPrefix leaves it out as well
+  }
 }
 
 /** Words too common to tell one note from another. */

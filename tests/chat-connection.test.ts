@@ -368,6 +368,22 @@ describe("an approval card, when a button is pressed while the agent is not conn
     expect(card.content).not.toContain("press it again");
   });
 
+  it("does not get its buttons back when it is decided while Discord makes the bot wait", async () => {
+    const service = await online();
+    const { id, card } = await ask();
+    await service.stop();
+    let refusals = 1;
+    discord.answer = (method) => {
+      if (method !== "PATCH" || refusals-- <= 0) return undefined;
+      submitApproval(db, id, "denied", "cli");
+      return Response.json({ message: "You are being rate limited.", retry_after: 0.01 }, { status: 429 });
+    };
+    await online();
+    await until(() => card.components.length === 0);
+    expect(card.content).toEndWith("Decided: denied.");
+    expect(card.content).not.toContain("press it again");
+  });
+
   it("shows a decision that Discord repeats too late to be answered", async () => {
     await online();
     const { id, card } = await ask();

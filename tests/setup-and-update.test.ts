@@ -503,6 +503,9 @@ describe("daily backup", () => {
       utimesSync(path.join(copies, folder, copy), new Date(), new Date(Date.now() + days * BACKUP_EVERY_MS));
     expect(latestCopyAge(copying, db)).toBeLessThan(60_000);
     expect(await backupTick({ db, config: copying, signal, run })).toBe("fresh");
+    // Another program moves the copies on, or the disk is unplugged: a new backup each hour would push out the older ones.
+    rmSync(copies, { recursive: true });
+    expect(await backupTick({ db, config: copying, signal, run })).toBe("fresh");
     db.close();
   });
 

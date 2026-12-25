@@ -86,7 +86,8 @@ export class NoteMeanings {
       return (await this.#embed([question], wait))[0];
     } catch (error) {
       if (!tooMuch(error) || question.length <= SHORT_CHARS) throw error;
-      return (await this.#embed([question.slice(0, SHORT_CHARS)], wait))[0];
+      // Masked before it is cut: half a secret would not be known as one.
+      return (await this.#embed([this.#redact(question).slice(0, SHORT_CHARS)], wait))[0];
     }
   }
 

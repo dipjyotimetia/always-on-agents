@@ -180,7 +180,8 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
   const agents = services.agents ?? new Map<string, AgentDefinition>();
   const brainFor: BrainResolver = services.brainFor ?? (() => brain);
 
-  const approval = await settleApproval(opts, signal, guard);
+  const memoryRead = shownWhole(opts.config.memoryDir);
+  const approval = await settleApproval(opts, signal, guard, memoryRead);
   const { task, taskPayload, agent } = identifyRun(opts, routine, agents);
   if (agent) opts.liveRun?.agent(agent.name);
   if (agent) opts.onAgent?.(agent.name);
@@ -233,7 +234,7 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
     browser: services.browser,
     ...(services.secrets ? { secrets: services.secrets } : {}),
     meanings: services.meanings,
-    memoryRead: shownWhole(config.memoryDir),
+    memoryRead,
     agents,
     brainFor,
     depth: 0,
@@ -294,6 +295,7 @@ async function settleApproval(
   opts: RunAgentOptions,
   signal: AbortSignal,
   guard: PreparedRun["guard"],
+  memoryRead: Map<string, string>,
 ): Promise<ApprovalState | undefined> {
   const { db, config, inboxId, sessionKey } = opts;
   const event = opts.events.find((item) => item.source === "approval");
@@ -313,6 +315,7 @@ async function settleApproval(
       signal,
       guard,
       config,
+      memoryRead,
       ...callServices(opts.services ?? {}),
     });
     const { result, ok, context } = execution;

@@ -103,7 +103,9 @@ export async function refreshCards(
 ): Promise<void> {
   for (const [deferredId, value] of keptUnder(db, CARDS)) {
     const card = cardSchema.safeParse(tryParseJson(value));
-    if (!card.success || getDeferredCall(db, deferredId)?.status !== "pending") {
+    const status = () => getDeferredCall(db, deferredId)?.status;
+    const waits = () => status() === "pending";
+    if (!card.success || !waits()) {
       forget(db, `${CARDS}${deferredId}`);
       continue;
     }
@@ -111,7 +113,15 @@ export async function refreshCards(
     const { content, extra } = approvalCard(db, { body }, deferredId, approvals, INTERRUPTED);
     try {
       const limit = AbortSignal.any([signal, AbortSignal.timeout(REQUEST_MS)]);
-      await client.edit(channel, message, { content, components: [], ...extra }, limit);
+      await client.edit(channel, message, { content, components: [], ...extra }, limit, waits);
+      // Decided while this was on its way, which may have put the buttons back.
+      if (!waits())
+        await client.edit(
+          channel,
+          message,
+          { content: `${content.replace(INTERRUPTED, "")}\n\nDecided: ${status() ?? "gone"}.`, components: [] },
+          limit,
+        );
     } catch (error) {
       if (signal.aborted) return;
       log.warn("discord.card_not_refreshed", { deferredId, error: errorMessage(error) });

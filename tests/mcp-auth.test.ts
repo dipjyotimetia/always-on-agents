@@ -188,6 +188,30 @@ describe("client registration", () => {
     }
   });
 
+  it("keeps a sign-in that works while a new one with a new registration is not finished", async () => {
+    const service = await protectedServer({ renewal: () => 200 });
+    const server = add(`${service.url}/mcp`, { authType: "oauth" });
+    await approve(await begin(server.id), service.url);
+    const start = Date.now();
+    const renewedAs = async () => {
+      service.given.clear();
+      expect((await callMcp(runtime.db, "mcp_demo__ping")).content).toBe("pong");
+      return service.tokens.at(-1)?.form["client_id"];
+    };
+    try {
+      setSystemTime(start + 86_400_000);
+      await begin(server.id);
+      const again = await begin(server.id);
+      expect(again.searchParams.get("client_id")).toBe("client-2");
+      expect(await renewedAs()).toBe("client-1");
+      await approve(again, service.url);
+      expect(service.tokens.at(-1)?.form["client_id"]).toBe("client-2");
+      expect(await renewedAs()).toBe("client-2");
+    } finally {
+      setSystemTime();
+    }
+  });
+
   it("prefers a metadata document as its client ID where the service reads them", async () => {
     const document = "https://agent.example/oauth/client.json";
     const reads = await protectedServer({ metadata: { client_id_metadata_document_supported: true } });
@@ -289,7 +313,7 @@ describe("authorization code flow", () => {
     await approve(await begin(server.id), service.url);
     service.given.clear();
     const call = () => callMcp(runtime.db, "mcp_demo__ping");
-    expect((await call()).content).toContain("you need not sign in again");
+    expect((await call()).content).toContain("It is asked again with the next run");
     status = 400;
     expect((await call()).content).toContain("Connect this server from the control UI");
     status = 200;
@@ -475,7 +499,7 @@ describe("enterprise-managed authorization", () => {
   });
 
   it.each([
-    [503, "you need not sign in again"],
+    [503, "It is asked again with the next run"],
     [400, "sign in again from the control UI"],
   ])("tells a company sign-in that is down from one that has ended: HTTP %d", async (renewal, says) => {
     const service = await protectedServer();

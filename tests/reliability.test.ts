@@ -13,7 +13,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { getRunsToday } from "../src/core/budgets.js";
 import type { Config } from "../src/core/config.js";
@@ -629,6 +629,7 @@ describe("a workspace with files the agent cannot use", () => {
     const lock = path.join(store, "index.lock");
     // Killed a moment ago, together with the git that took the lock; that one is gone, and another one is not.
     const running = (pid: number) => path.join(store, `running-${pid}`);
+    const space = existsSync("/proc/self/ns/pid") ? readlinkSync("/proc/self/ns/pid") : hostname();
     const seconds = (ago: number) =>
       utimesSync(lock, new Date(Date.now() - ago * 1000), new Date(Date.now() - ago * 1000));
     for (const [pid, saved] of [
@@ -637,10 +638,18 @@ describe("a workspace with files the agent cannot use", () => {
     ] as const) {
       writeFileSync(lock, "");
       seconds(5);
-      writeFileSync(running(pid), "");
+      writeFileSync(running(pid), space);
       expect((await checkpoint(runtime.config, "after a kill")) !== undefined).toBe(saved);
       expect(existsSync(running(pid))).toBe(!saved);
       rmSync(running(pid), { force: true });
+    }
+    // Nobody says whose this one is, or it is another container's: it may be at work.
+    for (const other of [undefined, "pid:[1]"]) {
+      writeFileSync(lock, "");
+      seconds(5);
+      if (other) writeFileSync(running(999_999_999), other);
+      expect(await checkpoint(runtime.config, "beside an unknown one")).toBeUndefined();
+      rmSync(running(999_999_999), { force: true });
     }
     writeFileSync(lock, "");
     setTimeout(() => rmSync(lock), 300);
@@ -653,7 +662,7 @@ describe("a workspace with files the agent cannot use", () => {
     utimesSync(old!, before, before);
     await checkpoint(runtime.config, "later");
     expect([old!, recent!].map((name) => existsSync(name))).toEqual([false, true]);
-  });
+  }, 20_000);
 
   it("says that a folder to search does not exist, instead of that nothing matches", async () => {
     const [found] = await results(call("search_files", { pattern: "x", path: "srcc" }));

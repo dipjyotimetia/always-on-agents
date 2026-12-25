@@ -102,6 +102,15 @@ export function loadMemorySnapshot(memoryDir: string): MemorySnapshot {
   };
 }
 
+/** One name for a memory file, however a path to it is written: what memory versions are kept under. */
+export const memoryKey = (relPath: string) => path.posix.normalize(relPath.replaceAll("\\", "/"));
+
+/** Counts a file as read in the version it has now. */
+export function markRead(read: Map<string, string>, memoryDir: string, relPath: string): void {
+  const key = memoryKey(relPath);
+  if (memoryFileExists(memoryDir, key)) read.set(key, memoryVersion(readMemoryFile(memoryDir, key)));
+}
+
 export function memoryFileExists(memoryDir: string, relPath: string): boolean {
   return existsSync(resolveSafe(memoryDir, relPath));
 }

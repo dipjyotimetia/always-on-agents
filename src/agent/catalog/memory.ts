@@ -1,4 +1,3 @@
-import path from "node:path";
 import {
   BUFFER_KINDS,
   BUFFER_SOURCES,
@@ -28,7 +27,9 @@ import {
   type MemoryProvenance,
   PROFILE_FILE,
   PROFILE_LIMIT,
+  markRead,
   memoryFileExists,
+  memoryKey,
   memoryVersion,
   readMemoryFile,
   readProvenance,
@@ -52,7 +53,7 @@ const UNTRUSTED_HERE = "this was written after untrusted content, so memory main
  */
 function changedSinceRead(ctx: ToolContext, rel: string): string | undefined {
   if (!ctx.memoryRead) return undefined;
-  const file = path.normalize(rel);
+  const file = memoryKey(rel);
   const read = ctx.memoryRead.get(file);
   const now = memoryFileExists(ctx.config.memoryDir, rel) ? readMemoryFile(ctx.config.memoryDir, rel) : undefined;
   if (read === undefined) {
@@ -83,9 +84,9 @@ export const MEMORY_TOOLS: readonly CatalogEntry[] = [
     },
     ["path"],
     (ctx, call) => {
-      const rel = argText(call.arguments, "path");
+      const rel = memoryKey(argText(call.arguments, "path"));
       const content = readMemoryFile(ctx.config.memoryDir, rel);
-      ctx.memoryRead?.set(path.normalize(rel), memoryVersion(content));
+      ctx.memoryRead?.set(rel, memoryVersion(content));
       // A file written by a tainted session carries attacker-shaped text: reading it taints this one.
       if (readProvenance(content) !== "inferred_untrusted") return ok(call.id, content);
       if (isMemorySession(ctx.sessionKey)) return fail(call.id, UNTRUSTED_HERE);
@@ -107,7 +108,7 @@ export const MEMORY_TOOLS: readonly CatalogEntry[] = [
     },
     ["path", "content"],
     (ctx, call) => {
-      const rel = argText(call.arguments, "path");
+      const rel = memoryKey(argText(call.arguments, "path"));
       const content = argText(call.arguments, "content");
       // Only these are listed, recalled and searched.
       if (!rel.endsWith(".md"))
@@ -128,7 +129,7 @@ export const MEMORY_TOOLS: readonly CatalogEntry[] = [
       const changed = changedSinceRead(ctx, rel);
       if (changed) return fail(call.id, changed);
       writeMemoryFile(ctx.config.memoryDir, rel, content, { provenance });
-      ctx.memoryRead?.set(path.normalize(rel), memoryVersion(readMemoryFile(ctx.config.memoryDir, rel)));
+      if (ctx.memoryRead) markRead(ctx.memoryRead, ctx.config.memoryDir, rel);
       return ok(call.id, `wrote ${rel} (provenance=${provenance})`);
     },
   ),
@@ -242,7 +243,7 @@ export const MEMORY_TOOLS: readonly CatalogEntry[] = [
     },
     ["path"],
     (ctx, call) => {
-      const rel = argText(call.arguments, "path");
+      const rel = memoryKey(argText(call.arguments, "path"));
       const verified = verifyProgressFile(ctx.config.memoryDir, rel);
       if (!verified.ok) return fail(call.id, `verifier rejected: ${verified.reasons.join("; ")}`);
       const existing = readMemoryFile(ctx.config.memoryDir, rel);
@@ -252,7 +253,7 @@ export const MEMORY_TOOLS: readonly CatalogEntry[] = [
         `${existing.trimEnd()}\n\nverified: ${new Date().toISOString()}\nstatus: complete\n`,
         { provenance: "verified" },
       );
-      ctx.memoryRead?.set(path.normalize(rel), memoryVersion(readMemoryFile(ctx.config.memoryDir, rel)));
+      if (ctx.memoryRead) markRead(ctx.memoryRead, ctx.config.memoryDir, rel);
       return ok(call.id, `verified complete: ${rel}`);
     },
   ),

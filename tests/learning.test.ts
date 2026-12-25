@@ -6,6 +6,7 @@ import {
   mkdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -555,6 +556,38 @@ describe("notes", () => {
     expect(kept).toContain(`${written}\n\n- `);
     expect(kept).not.toContain("fact 0\n");
     expect(kept.match(/: fact \d+$/gm)).toHaveLength(200);
+  });
+
+  it("linked from another folder stop no run", async () => {
+    const rt = start();
+    mkdirSync(path.join(rt.config.memoryDir, "notes"), { recursive: true });
+    writeFileSync(path.join(root, "elsewhere.md"), "# Profile\nLives in Leeds");
+    symlinkSync(path.join(root, "elsewhere.md"), path.join(rt.config.memoryDir, "notes/profile.md"));
+    await say(rt, "ui:a", "hello");
+    expect(inputs).toHaveLength(1);
+  });
+
+  it("are replaced once the operator approves that, and after an approved read", async () => {
+    let step = 0;
+    const read = call("read_memory", { path: "notes/car.md" });
+    const write = (content: string) => call("write_memory", { path: "notes\\car.md", content });
+    const rt = start(() => {
+      step += 1;
+      if (step === 1) return calls(read);
+      // The approved read ran before this run began.
+      return step === 2 ? calls(write("# Car\nVolvo")) : quiet();
+    });
+    note(rt, "notes/car.md", "# Car\nSkoda");
+    const approve = async () => {
+      const row = rt.db.query<{ id: string }, []>("SELECT id FROM deferred_calls WHERE status = 'pending'").get();
+      submitApproval(rt.db, row?.id ?? "", "approved");
+      await rt.runOnce();
+    };
+    writeFileSync(rt.config.policyPath, JSON.stringify({ defaults: { read_memory: "ask", write_memory: "ask" } }));
+    await say(rt, "ui:a", "I have a Volvo now");
+    await approve();
+    await approve();
+    expect(readMemoryFile(rt.config.memoryDir, "notes/car.md")).toContain("Volvo");
   });
 
   // Nothing is unreadable to root.
