@@ -37,7 +37,7 @@ Event flow: ingress (HTTP `POST /events`, CLI, Discord, email, control UI, fired
 Key cross-cutting ideas:
 
 - **Engines** (`ENGINE`): `native` (`src/agent/loop.ts`, provider-neutral, brains in `src/agent/brains/`) or `claude-agent-sdk` (`src/agent/sdk-engine.ts`, parts in `src/agent/sdk/`; policy enforced via the `PreToolUse` hook + `canUseTool` in `sdk/gate.ts`; runtime tools exposed as an in-process `runtime` MCP server).
-- **Policy and approvals**: every tool call goes through `src/policy/policy.ts` (allow/ask/deny). `ask` stores the exact arguments, ends the run, and `src/permissions/execute-approved.ts` runs them exactly once after approval.
+- **Policy and approvals**: every tool call goes through `src/policy/policy.ts` (allow/ask/deny). `ask` stores the exact arguments, ends the run, and `src/permissions/execute-approved.ts` runs them at most once after approval, and not when the files the call names have changed since (`src/tools/seen-files.ts`).
 - **Taint**: sessions that read untrusted content (webhooks, email, web, MCP) are tainted; tools in `escalateWhenTainted` then need approval, and telemetry withholds their content. Wrap external output with `wrapUntrusted` from `src/policy/untrusted.ts` (see `web_fetch` in `src/agent/system-tools.ts`).
 - **Secrets**: the model never sees values; `src/secrets/broker.ts` injects, redacts and audits (1Password, env, or local `vault:` entries).
 - **Layers**: shared → foundation → state → capabilities → engine → operations → http → composition → entry. A file imports only from its own layer or an earlier one. The table is in `docs/architecture.md`; `tests/architecture.test.ts` enforces it.

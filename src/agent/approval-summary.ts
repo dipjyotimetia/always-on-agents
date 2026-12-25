@@ -1,12 +1,16 @@
 import type { Db } from "../core/db.js";
 import { describeRoutineRequest } from "../timers/routine-request.js";
 import { BROWSER_TOOLS } from "../tools/browser.js";
+import { splitSeen } from "../tools/seen-files.js";
 import { stringField } from "../util/json.js";
 import { argText } from "./catalog/define.js";
 
 /** What an approval message says about a call, with what the operator should know before deciding. */
 export function approvalSummary(db: Db, name: string, args: Record<string, unknown>, tainted: boolean): string {
-  if (name !== "save_routine") return summarizeArgs(name, args);
+  if (name !== "save_routine") {
+    const { args: asked, seen } = splitSeen(name, args);
+    return `${summarizeArgs(name, asked)}${seen ? `\non these files: ${seen.files}` : ""}`;
+  }
   const origin = tainted
     ? "Careful: this conversation has read untrusted content, which may have shaped this routine.\n"
     : "";

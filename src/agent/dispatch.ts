@@ -9,6 +9,7 @@ import { wrapUntrusted } from "../policy/untrusted.js";
 import { routineRequestProblem } from "../timers/routine-request.js";
 import { saveAttachment } from "../tools/attachments.js";
 import { BROWSER_TOOLS, browserTarget, runBrowserTool } from "../tools/browser.js";
+import { seenFiles, splitSeen } from "../tools/seen-files.js";
 import { stringField } from "../util/json.js";
 import { approvalSummary } from "./approval-summary.js";
 import {
@@ -225,7 +226,10 @@ async function deferToOperator(ctx: DispatchContext, call: ToolCall, reason: str
     return failedCall(ctx, call, error);
   }
   const { page: _page, element: _element, ...asked } = call.arguments;
-  const args = stripIdempotency(target ? { ...asked, ...target } : call.arguments);
+  // Nor on a wildcard: what it stands for is told, and checked again before the call runs.
+  const { args: own } = splitSeen(call.name, target ? { ...asked, ...target } : call.arguments);
+  const seen = seenFiles(ctx.config, call.name, own, ctx.notCopied);
+  const args = stripIdempotency(seen ? { ...own, seen } : own);
   const { db, inboxId, sessionKey } = ctx;
   return ctx.guard(() => {
     const summary = approvalSummary(db, call.name, args, ctx.taint.value);

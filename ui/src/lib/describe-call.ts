@@ -233,14 +233,24 @@ const describeRequest: Describe = (args) => {
 const describeCommand: Describe = (args) => ({ title: "Run a command", ...read(args, "command", true) });
 const describeOpen: Describe = (args) => describeAddress(args, "Open", []);
 
+/** With the files that the call acts on, as they were when it was asked for. The runtime looks at them again before it runs. */
+const withFiles =
+  (describe: Describe): Describe =>
+  ({ seen, ...args }, ...others) => {
+    const files = str(parse(seen), "files");
+    if (!files) return describe(seen === undefined ? args : { ...args, seen }, ...others);
+    const summary = describe(args, ...others);
+    return summary && { ...summary, facts: [{ term: "on these files", value: files }, ...summary.facts] };
+  };
+
 const DESCRIBE: ReadonlyMap<string, Describe> = new Map<string, Describe>([
-  ["run_command", describeCommand],
-  ["Bash", describeCommand],
+  ["run_command", withFiles(describeCommand)],
+  ["Bash", withFiles(describeCommand)],
   ["run_with_secret", (args) => ({ title: "Run a command with a secret", ...read(args, "command", true) })],
   ["send_external", describeMessage],
   ["mcp_tool", describeMcpTool],
-  ["write_file", describeWrite],
-  ["Write", describeWrite],
+  ["write_file", withFiles(describeWrite)],
+  ["Write", withFiles(describeWrite)],
   ["edit_file", describeEdit],
   ["Edit", describeEdit],
   ["MultiEdit", describeMultiEdit],

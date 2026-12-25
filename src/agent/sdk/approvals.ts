@@ -5,6 +5,7 @@ import type { Policy } from "../../policy/policy.js";
 import { commandFolder } from "../../policy/rules.js";
 import { cutText, wrapUntrusted } from "../../policy/untrusted.js";
 import { storedTarget, type BrowserTarget } from "../../tools/browser.js";
+import { splitSeen } from "../../tools/seen-files.js";
 import { errorMessage } from "../../util/errors.js";
 import { parseJson, parseJsonObject, recordOrEmpty, stringField } from "../../util/json.js";
 import { callServices, type RunAgentOptions } from "../run.js";
@@ -91,7 +92,7 @@ async function runRuntimeAction(ctx: DecisionContext, row: DeferredCall, { conte
 /** A call the SDK makes itself: approval grants it once, and the model is told to make it again. */
 function readSdkDecision({ config }: DecisionContext, row: DeferredCall, { grants, targets }: Decisions): string {
   const toolName = row.tool_name.slice("sdk:".length);
-  const stored = recordOrEmpty(parseJson(row.arguments_json));
+  const { args: stored } = splitSeen(toolName, recordOrEmpty(parseJson(row.arguments_json)));
   const target = storedTarget(toolName, stored);
   // The page and element, and a command's folder, were added for the operator; the model's call does not have them.
   const { page: _page, element: _element, ...browserArgs } = stored;

@@ -14,6 +14,7 @@ import {
   writeFileTool,
 } from "../tools/fs.js";
 import { outlineFileTool } from "../tools/outline.js";
+import { changedSince, type SeenFiles } from "../tools/seen-files.js";
 import { commandsReachNetwork, formatCommandResult, runCommand, workspaceCwd } from "../tools/sandbox.js";
 import { webSearch } from "../tools/search.js";
 import { webFetch } from "../tools/web.js";
@@ -56,19 +57,25 @@ export function noteWrite(
   noteFileWritten(db, config, stringField(args, "path") ?? "", { ...by, replaced: name === "write_file" });
 }
 
-/** Execute a system tool with the given arguments. Also used to run approved deferred calls. */
+/**
+ * Execute a system tool with the given arguments. Also used to run approved deferred calls, with what
+ * their files were when the operator was asked: nothing of this runtime's changes them between that check and the call.
+ */
 export async function executeSystemTool(
   config: Config,
   name: string,
   args: Record<string, unknown>,
   signal?: AbortSignal,
   refused?: TargetCheck,
+  seen?: SeenFiles,
 ): Promise<string> {
   if (!isSystemTool(name)) throw new Error(`not a system tool: ${name}`);
   if (name === "web_fetch" || name === "web_search") return runSystemTool(config, name, args, signal, refused);
   return lockWorkspace(config, () => {
     // A stop may have come while this call waited its turn.
     signal?.throwIfAborted();
+    const changed = changedSince(config, name, args, seen);
+    if (changed) throw new Error(changed);
     return runSystemTool(config, name, args, signal, refused);
   });
 }

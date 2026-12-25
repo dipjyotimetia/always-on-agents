@@ -22,6 +22,7 @@ import { executeSystemTool, noteWrite, returnsUntrusted } from "../agent/system-
 import { policyVerdict, targetCheck } from "../agent/verdict.js";
 import { resultText } from "../agent/dispatch-context.js";
 import { BROWSER_TOOLS, runBrowserTool, storedTarget, type BrowserManager } from "../tools/browser.js";
+import { NOT_RUN, type SeenFiles, splitSeen } from "../tools/seen-files.js";
 import type { HookContext } from "../plugins/bundle/run-hooks.js";
 import type { SecretBroker } from "../secrets/broker.js";
 import { PLUGIN_TOOL_PREFIX, type PluginHost } from "../plugins/host.js";
@@ -86,9 +87,10 @@ async function tellPlugins(
 ): Promise<HookContext[]> {
   const hooks = opts.plugins?.bundles.hooks;
   const { error, output } = recordOrEmpty(result);
-  const neverRan = !ok && typeof error === "string" && /^(denied by policy|expired before)/.test(error);
+  const neverRan =
+    !ok && typeof error === "string" && (error.startsWith(NOT_RUN) || /^(denied by policy|expired before)/.test(error));
   if (!hooks?.has("PostToolUse") || neverRan) return [];
-  const { name, arguments: args } = ruledCall(opts.db, row.tool_name, recordOrEmpty(parseJson(row.arguments_json)));
+  const { name, arguments: args } = ruledCall(opts.db, row.tool_name, storedCall(row).args);
   const shown = error ?? output ?? result;
   return await hooks.afterTool(
     opts,
@@ -128,6 +130,9 @@ type ApprovedCallOptions = {
   /** The run's own, so that a note read by an approved call counts as read. */
   memoryRead?: Map<string, string>;
 };
+
+/** The arguments to run a stored call with, and what its files were when the operator was asked. */
+const storedCall = (row: DeferredCall) => splitSeen(row.tool_name, recordOrEmpty(parseJson(row.arguments_json)));
 
 /** The tool name and arguments that rules know a stored call by. */
 function ruledCall(
@@ -184,7 +189,7 @@ async function runApprovedCall(opts: ApprovedCallOptions): Promise<{ ok: boolean
     return { ok: false, result: { error: "expired before execution" } };
   }
 
-  const args = recordOrEmpty(parseJson(row.arguments_json));
+  const { args, seen } = storedCall(row);
   const { secrets } = opts;
   const denied = deniedNow(opts, row.tool_name, args);
   const failWith = (error: string) => {
@@ -203,7 +208,7 @@ async function runApprovedCall(opts: ApprovedCallOptions): Promise<{ ok: boolean
     if (row.tool_name === "send_external") return { ok: true, result: queueExternal(opts, row, args) };
     if (APPROVABLE_RUNTIME_TOOLS.has(row.tool_name)) return { ok: true, result: runRuntimeTool(opts, row, args) };
     const raw =
-      row.tool_name === "mcp_tool" ? await callDashboardMcp(opts, row, args) : await runHostTool(opts, row, args);
+      row.tool_name === "mcp_tool" ? await callDashboardMcp(opts, row, args) : await runHostTool(opts, row, args, seen);
     const result = secrets ? secrets.redactValue(raw) : raw;
     opts.guard(() => markDeferredExecuted(opts.db, row.id, result));
     return { ok: true, result };
@@ -300,10 +305,15 @@ async function callDashboardMcp(opts: ApprovedCallOptions, row: DeferredCall, ar
 }
 
 /** Run a tool that reaches outside the database: files, commands, the web, the browser, MCP servers and plugins. */
-async function runHostTool(opts: ApprovedCallOptions, row: DeferredCall, args: JsonObject): Promise<JsonObject> {
+async function runHostTool(
+  opts: ApprovedCallOptions,
+  row: DeferredCall,
+  args: JsonObject,
+  seen?: SeenFiles,
+): Promise<JsonObject> {
   const { config } = opts;
   const tool = row.tool_name;
-  const run = hostToolRunner(opts, row, args);
+  const run = hostToolRunner(opts, row, args, seen);
   if (!run) throw new Error("unsupported approved action");
   if (!config) throw new Error("runtime config unavailable for approved tool");
   // A crash mid-call needs a fresh decision.
@@ -317,7 +327,12 @@ async function runHostTool(opts: ApprovedCallOptions, row: DeferredCall, args: J
 type HostToolRunner = (config: Config) => Promise<{ output: string; untrusted: boolean }>;
 
 /** How to run a stored call, by the kind of tool it names; undefined for a tool that approval cannot run. */
-function hostToolRunner(opts: ApprovedCallOptions, row: DeferredCall, args: JsonObject): HostToolRunner | undefined {
+function hostToolRunner(
+  opts: ApprovedCallOptions,
+  row: DeferredCall,
+  args: JsonObject,
+  seen?: SeenFiles,
+): HostToolRunner | undefined {
   const { mcp, browser, plugins, readAttachment, signal } = opts;
   const tool = row.tool_name;
   if (tool.startsWith("mcp__")) {
@@ -356,7 +371,7 @@ function hostToolRunner(opts: ApprovedCallOptions, row: DeferredCall, args: Json
       tool === "search_files" || tool === "web_fetch"
         ? targetCheck({ db: opts.db, config, policy }, tool, true)
         : undefined;
-    const output = await executeSystemTool(config, tool, args, signal, refused);
+    const output = await executeSystemTool(config, tool, args, signal, refused, seen);
     const { inbox_id: inboxId, session_key: sessionKey } = row;
     noteWrite(opts.db, config, tool, args, { sessionKey, tainted: isSessionTainted(opts.db, inboxId, sessionKey) });
     return { output, untrusted: returnsUntrusted(opts.db, config, tool, args, output) };

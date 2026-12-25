@@ -266,9 +266,21 @@ curl --fail-with-body http://127.0.0.1:8787/events/approval \
   -d '{"deferredId":"<uuid>","decision":"approved"}'
 ```
 
-Once approved, the stored arguments run exactly once. Approval notifications sent to the delivery webhook omit the stored arguments, which are available in the authenticated UI.
+Once approved, the stored arguments run at most once. A crash in the middle of a call leaves it unknown whether the call took effect, so it is marked failed and never repeated by itself. Approval notifications sent to the delivery webhook omit the stored arguments, which are available in the authenticated UI.
 
 In the control UI, a command or an MCP or plugin tool that asks only by default also offers **Always allow**: it approves this call and adds a [permission rule](configuration.md#permission-rules) for the same one later. The card says what the rule covers. The button is missing when no rule could answer the call, for example because the session has read untrusted content.
+
+### Files that changed while an approval waited
+
+You may answer hours after the agent asked, and its other work goes on meanwhile. So a command or a whole-file write that waits for you is stored with a fingerprint of the files it names, and the request lists them after **on these files**. For `rm drafts/*.md` that is every file the wildcard matches at that moment. Just before the call runs, the runtime looks again. When a file was added, changed or removed, the call does not run: it is marked failed, and the agent is told what changed so that it can look and ask you again. Several requests about the same file can meet this too: once the first has changed it, the next has to be asked again.
+
+This reads the words of the command, not what the command does:
+
+- **Checked:** files, folders with everything in them, wildcards, files written with `>`, and scripts run by path, in the workspace. `cd folder && ...` is followed.
+- **Not checked:** what a script, a build or a package task touches by itself, files that `$(...)`, a variable or `xargs` supplies, paths outside the workspace, and MCP and plugin tools. The contents of `node_modules` and `.git` are left out.
+- **Not needed:** commands that only read, additions with `>>`, and edits, which fail by themselves when the text they replace is gone. Browser actions check their page and element.
+
+At more than 5,000 files the request says that they are too many to check, and the call then runs as approved. Between the last look and the run there is still a moment in which another program on the machine could change a file. For what goes wrong all the same, there are [checkpoints](control-ui.md#checkpoints).
 
 ## Audit log
 

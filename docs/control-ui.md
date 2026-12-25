@@ -51,7 +51,7 @@ In the terminal: `nightporter chat`.
 
 ### Approvals
 
-Approve or deny deferred actions, or always allow a safe one. Each card says what the action does, shows the command, the message or the new text of an edit with what it replaces, and keeps the exact stored arguments one click away. **Deny and say why** also tells the agent your reason, or what to do instead, and it carries on from there. The history shows who decided and the reason, and links to the audit log.
+Approve or deny deferred actions, or always allow a safe one. Each card says what the action does, shows the command, the message or the new text of an edit with what it replaces, and keeps the exact stored arguments one click away. For a command or a file write it also lists the files it would act on, as they were when the agent asked. **Deny and say why** also tells the agent your reason, or what to do instead, and it carries on from there. The history shows who decided and the reason, and links to the audit log.
 
 **Alerts on your devices** makes a phone or computer show a notification when an action waits, also while the page is closed. Press **Alert this device** on each device that should get them, then **Send a test**. The notification says how many actions wait, never what they are. It needs an `https` address, such as [Tailscale Serve](setup/remote-access.md), or `localhost`. On an iPhone or iPad, first add the page to the Home Screen from the Share menu and open it from there. See [Security](security.md#known-limits) for what leaves the machine.
 

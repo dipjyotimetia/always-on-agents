@@ -211,6 +211,7 @@ Tests live in `tests/` and run with `bun test`. They create a runtime over a tem
 | `contract.test.ts`, `compress.test.ts`, `ui-gaps.test.ts`, `ui-markdown.test.ts` | The control API contract and change feed, compressed answers, the UI's search, alerts, forms and Markdown |
 | `cli-output.test.ts`, `setup-and-update.test.ts`, `logging.test.ts` | What the command line prints, `init`, `config`, `doctor` and updates, and the log |
 | `distribution.test.ts`, `releases.test.ts`, `install-script.test.ts`, `setup-script.test.ts` | The executable's settings and embedded UI, versions and release notes, `install.sh` and `setup.sh` |
+| `stale-approvals.test.ts` | Approved commands and writes whose files changed while they waited, in both engines, and which files a command names |
 | `review-fixes.test.ts`, `security-review.test.ts`, `deep-review-*.test.ts`, `twenty-round-review.test.ts` | One test for each problem that a review of the whole app found, by area |
 | `backup.test.ts` | Backup, verify and restore round trips, encryption and tampering, the vault key rules, unsafe archive paths, restore refusals and reconciliation, schema creation and the schema version check |
 
