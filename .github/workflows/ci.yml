@@ -216,7 +216,8 @@ jobs:
   windows:
     name: Windows (WSL 2)
     runs-on: windows-2025
-    timeout-minutes: 30
+    # Takes about 5. The machine sometimes freezes, and then only this limit ends the job.
+    timeout-minutes: 15
     defaults:
       run:
         shell: powershell

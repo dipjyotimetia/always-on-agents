@@ -1,0 +1,39 @@
+name: Rerun lost jobs
+
+# GitHub sometimes has no Mac for a job, or gives it a Windows machine that freezes while WSL starts
+# (https://github.com/actions/runner-images/issues/14938). This runs those jobs again, at most twice.
+# A run in which anything else failed stays as it is. scripts/rerun-lost-jobs.ts tells them apart.
+
+on:
+  # Runs from main, whatever the other run was for, and reads only what GitHub says about that run.
+  workflow_run:
+    workflows: [CI, Release]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  rerun:
+    name: Run lost jobs again
+    if: github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # Runs the jobs again.
+      actions: write
+      # Reads why GitHub ended a job.
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - name: Run them again when only the machine failed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: bun scripts/rerun-lost-jobs.ts "$RUN_ID"
