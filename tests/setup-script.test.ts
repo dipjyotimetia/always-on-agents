@@ -3,10 +3,13 @@
  * pull failures, cached images, explicit versions and digests, both browser
  * variants, source builds, and that a failed update keeps the previous pin.
  */
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+
+// Each run of the script starts about a hundred programs, which takes a busy Mac on CI more than 5 seconds.
+setDefaultTimeout(20_000);
 
 const SCRIPT = path.resolve("scripts/setup.sh");
 const REPO = "ghcr.io/dipjyotimetia/nightporter";
