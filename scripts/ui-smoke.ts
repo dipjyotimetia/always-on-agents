@@ -1479,9 +1479,20 @@ async function main(): Promise<number> {
       }
       if (size.name === "desktop") {
         await page.reload();
-        // A request that is still on its way when the session ends would log its 401.
         await page.locator(".pill", { hasText: "Live feed" }).waitFor({ timeout: 8_000 });
         await settle(page);
+        // Something changes while the session ends. The page must not ask about it and log a 401.
+        await page.route("**/api/auth/logout", async (route) => {
+          insertEvent(runtime.db, {
+            source: "smoke",
+            sourceId: prefix,
+            sessionKey: "ui:smoke",
+            payload: { text: "late" },
+          });
+          const answer = await route.fetch();
+          await page.waitForTimeout(700);
+          await route.fulfill({ response: answer });
+        });
         await page.getByRole("button", { name: "Sign out" }).click();
         await page.getByLabel("Password").waitFor();
         await page.reload();
