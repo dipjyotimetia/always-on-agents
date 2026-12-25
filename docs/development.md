@@ -303,18 +303,20 @@ Release notes are the titles of the merged pull requests, so write a title for t
 
 ## Claude on GitHub
 
-Two workflows use [Claude Code's GitHub Action](https://github.com/anthropics/claude-code-action), pinned to a commit:
+Two workflows use [Claude Code's GitHub Action](https://github.com/anthropics/claude-code-action), and one uses [deep-review](https://github.com/dipjyotimetia/deep-review). All are pinned to a commit:
 
 - **[Claude review](../.github/workflows/claude-review.yml)** posts a code review and a separate security review on a pull request to `main` when it is opened, reopened or marked ready. A push does not start another one. Add the label `claude-review` to review the latest commit, and remove it and add it again for the next time. The security review works from [Security model and limits](security.md). Neither one blocks a merge.
 - **[Claude](../.github/workflows/claude.yml)** answers `@claude` in a comment, a review or a new issue, from people with write access. It can commit to the pull request's branch, or to a new branch from an issue. It cannot run commands such as the tests; CI does that on what it pushes.
+- **[Deep review](../.github/workflows/deep-review.yml)** reviews the repository owner's own pull requests to `main`, again on every push. It posts only findings that survive a second check, and keeps one summary comment up to date. Its check turns red when a critical finding is open or part of the change was not reviewed. That does not block a merge unless you make the check required. If you do, remember that GitHub counts a skipped job as passed, and that forks, bots and drafts are skipped.
 
 What an admin of the repository sets up once:
 
-1. One Actions secret. `ANTHROPIC_API_KEY` bills the Claude API, and the [Evals](evals.md) workflow uses it too. `CLAUDE_CODE_OAUTH_TOKEN`, printed by `claude setup-token`, uses a Claude subscription instead. With both, expect the API key to be used. Without either, both workflows only leave a warning.
+1. One Actions secret. `ANTHROPIC_API_KEY` bills the Claude API, and the [Evals](evals.md) workflow uses it too. `CLAUDE_CODE_OAUTH_TOKEN`, printed by `claude setup-token`, uses a Claude subscription instead. With both, expect the API key to be used. Without either, both workflows only leave a warning. Deep review uses `CLAUDE_CODE_OAUTH_TOKEN` only, and fails without it.
 2. The [Claude GitHub App](https://github.com/apps/claude) on the repository, for `@claude` only. The reviews post with the workflow's own token, as `github-actions`.
 
 The repository is public, so what strangers write is kept away from the secrets:
 
 - Pull requests from forks and bots are not reviewed. Do not change the trigger to `pull_request_target` to get around that. To review a fork's change, read it yourself first, then push it to a branch here.
-- A review has a read-only checkout, and a token that can comment and not push. It may only read files, read the pull request and comment on it.
+- A Claude review has a read-only checkout, and a token that can comment and not push. It may only read files, read the pull request and comment on it.
+- Deep review never checks out the pull request. It reads the change as git objects, and its models have no tools.
 - `@claude` ignores comments by anyone but the repository owner and the two bots, but it reads the description of the issue or pull request you mention it on. Read that text first when a stranger wrote it.
