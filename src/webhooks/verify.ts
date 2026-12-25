@@ -42,12 +42,16 @@ export function usableSecret(type: Webhook["type"], secret: string): boolean {
   return (signsStandard(type, secret) ? standardKey(secret).length : secret.length) > 0;
 }
 
+/** Svix, which many services send through, names the headers of Standard Webhooks svix-id and so on by default. */
+const standardHeader = (request: WebhookRequest, name: "id" | "timestamp" | "signature") =>
+  header(request, `webhook-${name}`) || header(request, `svix-${name}`);
+
 /** https://github.com/standard-webhooks/standard-webhooks: used by Svix, OpenAI, GitLab's signing tokens and others. */
 function standard(secret: string, request: WebhookRequest): boolean {
-  const [id, timestamp] = [header(request, "webhook-id"), header(request, "webhook-timestamp")];
+  const [id, timestamp] = [standardHeader(request, "id"), standardHeader(request, "timestamp")];
   if (!id || !freshTimestamp(timestamp, request.now)) return false;
   const expected = hmac(standardKey(secret), "base64", `${id}.${timestamp}.`, request.raw);
-  return header(request, "webhook-signature")
+  return standardHeader(request, "signature")
     .split(" ")
     .some((item) => item.startsWith("v1,") && same(expected, item.slice(3)));
 }
@@ -135,7 +139,7 @@ export function readWebhook(hook: Webhook, request: WebhookRequest, body: JsonOb
         stringField(recordOrEmpty(attributes), "action"),
       );
       return {
-        event: { event, id: header(request, "webhook-id") || header(request, "idempotency-key") || digest, data: body },
+        event: { event, id: standardHeader(request, "id") || header(request, "idempotency-key") || digest, data: body },
       };
     }
     case "stripe":
@@ -170,7 +174,7 @@ export function readWebhook(hook: Webhook, request: WebhookRequest, body: JsonOb
         },
       };
     case "standard":
-      return { event: { event: named(stringField(body, "type")), id: header(request, "webhook-id"), data: body } };
+      return { event: { event: named(stringField(body, "type")), id: standardHeader(request, "id"), data: body } };
     case "hmac":
     case "token":
       return {

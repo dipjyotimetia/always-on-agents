@@ -566,6 +566,8 @@ describe("notices", () => {
     budgetReached: false,
     walletOpen: false,
     walletAvailableUsd: 0,
+    walletHeldUsd: 0,
+    walletPerRunUsd: 2,
     events: { dead: 2 },
     outboxFailed: 1,
     suspiciousCalls: 0,
@@ -583,6 +585,7 @@ describe("notices", () => {
     webhookProblems: [],
     connectionProblems: [],
     signInTo: null,
+    policyProblem: null,
     update: null,
     brain: "anthropic",
   });
@@ -649,6 +652,7 @@ describe("notices", () => {
       ...snapshot({ events: {}, outboxFailed: 0 }),
       pendingSkills: 1,
       webhookProblems: ["shop: secret: must be a reference"],
+      policyProblem: "invalid /data/policy.json: rules.0.decision",
       plugins: [
         { name: "x", state: "failing", error: "HTTP 503" },
         { name: "mine", state: "broken", error: "no such file" },
@@ -658,6 +662,7 @@ describe("notices", () => {
       ["skills", "warn", "#/agents"],
       ["plugin-x", "warn", "#/plugins"],
       ["plugin-mine", "bad", "#/plugins"],
+      ["policy", "bad", "#/policy"],
       ["webhooks", "warn", "#/webhooks"],
     ]);
     expect(items[0]?.title).toBe("1 skill waits for your review");
@@ -702,6 +707,10 @@ describe("notices", () => {
       "budget",
     ]);
     expect(blockers(snapshot({ walletOpen: true })).map((item) => item.id)).toEqual(["wallet"]);
+    const left = snapshot({ walletOpen: true, walletAvailableUsd: 1.93 });
+    expect(blockers(left)[0]?.detail).toContain("reserves $2.00 first, and $1.93 is left");
+    // A run is on, and gives back what it does not spend.
+    expect(blockers(snapshot({ walletOpen: true, walletHeldUsd: 2 }))).toEqual([]);
   });
 });
 

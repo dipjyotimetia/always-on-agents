@@ -15,7 +15,7 @@ The database also records its schema version. A build opens only a database with
 | `policy.json`, `secrets.json`, `mcp.json`, `plugins.json`, `webhooks.json`, `pricing.json`, `model.json`, `plugins/`, `plugin-data/`, `agents/`, `skills/`, `skills-pending/` | Operator files, when present. `secrets.json` is the catalog of names and targets; it holds no values. |
 | `secrets/vault.key` | Only in an encrypted archive, or with `--include-vault-key`. See [the vault key](#the-vault-key). |
 | `checkpoints/` and the workspace | Only with `--include-workspace`. |
-| `manifest.json` | Format version, time, app version, schema version, instance id, the size and SHA-256 of every file, whether it is encrypted, what was left out and why, and counts of pending events, approvals, queued messages and timers. |
+| `manifest.json` | Format version, time, app version, schema version, instance id, the size, SHA-256 and last change of every file, whether it is encrypted, what was left out and why, and counts of pending events, approvals, queued messages and timers. |
 
 Never in the archive: the `STOP` file, `backups/`, `browser-profile/` (sign-ins and caches), `sdk-home/`, everything in `secrets/` but the vault key ([saved settings secrets, provider keys, sign-ins, the password and the devices that get approval alerts](configuration.md#stored-secrets)), the database's `-wal` and `-shm` files, symbolic links and special files, the Playwright browsers, `.env`, API keys, `VAULT_KEY`, 1Password tokens and anything else that lives in the environment. Keep `.env` (or your systemd environment file) somewhere safe yourself: a restored agent needs the same `APPROVAL_SECRET`, model keys and connector tokens. Anything else found at the top of `DATA_DIR` is listed in the manifest under `excluded`.
 
@@ -31,7 +31,7 @@ They are in `DATA_DIR/backups`, on the same disk as the agent. To survive a brok
 nightporter config set BACKUP_COPY_DIR=/mnt/backup-disk
 ```
 
-The folder must exist and be outside `DATA_DIR` and the workspace. When the disk is not mounted you get a message, and the empty mount point is not filled. The backup itself is still made and old ones still go; the agent tries the copy again every hour. In Docker, mount the folder into the container first, writable for uid 10001.
+A backup you make by hand is not copied there; the agent makes and copies one within the hour when the newest copy is a day old. The folder must exist and be outside `DATA_DIR` and the workspace. When the disk is not mounted you get a message, and the empty mount point is not filled. The backup itself is still made and old ones still go; the agent tries the copy again every hour. In Docker, mount the folder into the container first, writable for uid 10001.
 
 Set `BACKUP_PASSPHRASE_FILE` to encrypt them. Without it, anyone who can read the archives can read the agent's memory, and the [vault key](#the-vault-key) is left out, so copy that separately if you use the vault.
 

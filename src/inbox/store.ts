@@ -265,6 +265,14 @@ export function reopenDead(db: Db, id: number): boolean {
   );
 }
 
+/** The operator changed how the agent reaches a model, so what waits out a failure of the old way can go now. */
+export function retryOutages(db: Db): void {
+  db.query(
+    `UPDATE events SET next_attempt_at = NULL, updated_at = ?
+     WHERE status = 'pending' AND outage_attempts > 0 AND next_attempt_at IS NOT NULL`,
+  ).run(nowIso());
+}
+
 export function countByStatus(db: Db, inboxId: string): Record<string, number> {
   const rows = db
     .query<{ status: string; c: number }, [string]>(

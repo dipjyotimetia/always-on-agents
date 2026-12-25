@@ -27,7 +27,7 @@ export type ScriptedModel = {
   stop(): Promise<void>;
 };
 
-function parseScript(text: string): Script | undefined {
+export function parseScript(text: string): Script | undefined {
   const script: Script = { turns: [] };
   let next: Omit<Turn, "calls"> = { waitMs: 0 };
   let found = false;
@@ -61,7 +61,7 @@ function stringsIn(value: unknown, key = ""): { key: string; text: string }[] {
 }
 
 /** The strings of the events in a prompt, or the prompt itself. What someone wrote comes last. */
-function spoken(content: string): string[] {
+export function spoken(content: string): string[] {
   const fenced = [...content.matchAll(/<<<(\w+)>>>\n([\s\S]*?)\n?<<<END_\1>>>/g)].flatMap(([, , body = ""]) =>
     stringsIn(tryParseJson(body.slice(Math.max(body.indexOf("{"), 0)))),
   );

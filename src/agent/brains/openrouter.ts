@@ -1,6 +1,6 @@
 import OpenAI from "openai";
 import type { Config } from "../../core/config.js";
-import { isRecord, stringField } from "../../util/json.js";
+import { isRecord, recordOrEmpty, stringField, tryParseJson } from "../../util/json.js";
 import type { Brain } from "../types.js";
 import { createOpenAiBrain, type OpenAiChatClient } from "./openai.js";
 import {
@@ -11,6 +11,15 @@ import {
   type OpenRouterStore,
 } from "./openrouter-auth.js";
 
+/** What the provider behind OpenRouter said, which its own message leaves out: that is only "Provider returned error". */
+function upstream(error: unknown): string {
+  const { raw, provider_name: name } = recordOrEmpty(recordOrEmpty(error)["metadata"]);
+  if (typeof raw !== "string" || !raw.trim()) return "";
+  const reply = recordOrEmpty(tryParseJson(raw));
+  const said = stringField(recordOrEmpty(reply["error"]), "message") ?? stringField(reply, "message") ?? raw;
+  return ` (${typeof name === "string" ? `${name}: ` : ""}${said.trim().slice(0, 300)})`;
+}
+
 /** A provider that fails after OpenRouter has answered is reported inside a reply with status 200. */
 function failure(reply: unknown): OpenRouterError | undefined {
   if (!isRecord(reply)) return new OpenRouterError("OpenRouter sent an empty reply", 502);
@@ -20,7 +29,7 @@ function failure(reply: unknown): OpenRouterError | undefined {
   if (isRecord(found)) {
     const { code } = found;
     return new OpenRouterError(
-      `OpenRouter: ${stringField(found, "message") ?? "the provider failed"}`,
+      `OpenRouter: ${stringField(found, "message") ?? "the provider failed"}${upstream(found)}`,
       typeof code === "number" ? code : 502,
     );
   }
@@ -47,7 +56,10 @@ export function createOpenRouterBrain(
         async create(body, options) {
           // Asked for first: the SDK would wrap this error in one of its own.
           openRouterKey(config);
-          const reply = await sdk.chat.completions.create(body, options);
+          const reply = await sdk.chat.completions.create(body, options).catch((error: unknown) => {
+            if (error instanceof OpenAI.APIError) error.message += upstream(error.error);
+            throw error;
+          });
           const problem = failure(reply);
           if (problem) throw problem;
           return reply;

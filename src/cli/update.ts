@@ -17,6 +17,7 @@ import {
   installedExecutable,
   isNewer,
   latestVersion,
+  olderPath,
   previousPath,
   putDatabaseBack,
   restorePrevious,
@@ -166,7 +167,10 @@ function removeLeftovers(executable: string): void {
   const dir = path.dirname(executable);
   const program = path.basename(executable);
   for (const name of readdirSync(dir)) {
-    if (name.startsWith(`${program}.new-`) || [`${program}.previous.tmp`, `${program}.rollback`].includes(name))
+    if (
+      name.startsWith(`${program}.new-`) ||
+      [`${program}.previous.tmp`, `${program}.previous.older`, `${program}.rollback`].includes(name)
+    )
       rmSync(path.join(dir, name), { force: true });
   }
 }
@@ -219,6 +223,7 @@ async function install(
       console.log("The running agent still uses the old version; restart it to finish.");
   } finally {
     rmSync(next, { force: true });
+    rmSync(olderPath(executable), { force: true });
     rmSync(`${config.dbPath}.before-update`, { force: true });
   }
 }

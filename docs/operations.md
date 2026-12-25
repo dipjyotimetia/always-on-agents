@@ -60,7 +60,7 @@ nightporter update --rollback   # back to the version before
 
 The control UI shows the running version at the bottom of the sidebar. When a newer release is out, *Overview* says so, and *System > Version and updates* lists what changed since yours with the command for your kind of installation. If you have not updated a day after a release, the agent also sends you one message. It asks GitHub every six hours; turn that off with `UPDATE_CHECK=false`.
 
-An update downloads the release, checks it against its published checksum, and asks it to open your settings and database before anything changes. Then it makes a verified backup, waits up to 15 minutes for running work, replaces the executable, restarts the background service and watches it. If the new version does not start, the old one is put back and started again. The previous executable stays next to the new one as `nightporter.previous`; if the machine loses power halfway, `nightporter.previous update --rollback` is the way back. A release that cannot open your data is refused, and the control UI says so before you try. If a new version has already moved the data to a new format and then does not start, the database from just before the update is put back with the old version.
+An update downloads the release, checks it against its published checksum, and asks it to open your settings and database before anything changes. Then it makes a verified backup, waits up to 15 minutes for running work, replaces the executable, restarts the background service and watches it. If the new version does not start, the old one is put back and started again. The previous executable stays next to the new one as `nightporter.previous`, also when an update is undone; if the machine loses power halfway, `nightporter.previous update --rollback` is the way back. A release that cannot open your data is refused, and the control UI says so before you try. If a new version has already moved the data to a new format and then does not start, the database from just before the update is put back with the old version.
 
 With `--auto-update` the same happens every night around 04:00 apart from the agent, which tells you about each update or failure. A version that failed is not tried again until you run `nightporter update` yourself. Turn it off with `nightporter service install --no-auto-update`. The checksum protects against a damaged download, not against a compromised repository: leave nightly updates off if you want to review each release first.
 
@@ -143,7 +143,7 @@ Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`
 | `audit list [limit]` | Newest entries of the [audit log](#audit-log). |
 | `audit calls [limit] [--flagged] [--session <key>]` | The agent's [tool calls](#tool-calls-and-suspicious-activity), newest first. |
 | `audit verify [--head <hash>]` | Check that no entry of either log was changed or removed. Exits 1 on a problem. |
-| `plugin list` | Every [plugin](plugins.md), whether it is on, and what is wrong with it. |
+| `plugin list` | Every [plugin](plugins.md), whether it is on and loads, and what is wrong with it. How its checks go is in the control UI. |
 | `secrets list` | Show the secret catalog (names and targets, never values). |
 | `vault put <name> <secret\|note> <label>` | Seal a value read from stdin. Reference it from the catalog as `vault:<name>`. |
 | `vault list` | List sealed entries (names, kinds, versions). Values are not shown. |
@@ -218,7 +218,7 @@ Lists (`approval list`, `outbox list`, `routine list`, `rule list`, `audit list`
 | `/api/browser` and below | operator | The agent's open pages, a picture of one, and [taking it over](tools-and-agents.md#take-over-the-browser). |
 | `GET /api/security` | operator | The remote-access posture alone: listeners, sign-in methods, Tailscale and Funnel state, and findings. |
 
-Every request is checked before routing: the `Host` header must be loopback, a value in `ALLOWED_HOSTS` or the Tailscale hostname (except on `SOCKET_PATH`); any `Origin` must match the host; `Sec-Fetch-Site` must be `same-origin` or `none` (except when an MCP sign-in sends your browser back to `/mcp/oauth/callback`); and every `POST` must have a JSON content type. A web page open in your browser therefore cannot post events or approvals to the agent.
+Every request is checked before routing: the `Host` header must be loopback, a value in `ALLOWED_HOSTS` or the Tailscale hostname (except on `SOCKET_PATH`); any `Origin` must match the host; `Sec-Fetch-Site` must be `same-origin` or `none` (except when an MCP sign-in sends your browser back to `/mcp/oauth/callback`); and every `POST` must have a JSON content type. A web page open in your browser therefore cannot post events or approvals to the agent. For the same reason a link to the control UI on another website answers with a page that asks you to open the address yourself, in a new tab.
 
 ## Ingest events
 

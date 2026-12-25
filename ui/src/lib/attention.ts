@@ -6,7 +6,7 @@ import type {
   PublicElicitation,
   PublicMcpServer,
 } from "../../../src/http/ui/types.js";
-import { clock, dateTime, plural } from "./format.js";
+import { clock, dateTime, plural, usd } from "./format.js";
 import type { LiveStatus } from "./live-reducer.js";
 import { formatRoute, type Route } from "./route.js";
 
@@ -31,6 +31,8 @@ export type AttentionSource = {
     | "hourlyLimitReached"
     | "walletOpen"
     | "walletAvailableUsd"
+    | "walletHeldUsd"
+    | "walletPerRunUsd"
     | "events"
     | "outboxFailed"
     | "suspiciousCalls"
@@ -43,6 +45,7 @@ export type AttentionSource = {
   pendingSkills: number;
   plugins: readonly PluginProblem[];
   webhookProblems: readonly string[];
+  policyProblem: string | null;
   connectionProblems: readonly Pick<ConnectionStatus, "id" | "name" | "since" | "reason" | "refused">[];
   signInTo: string | null;
   update: { latest: string | null; newDatabase: boolean } | null;
@@ -73,12 +76,13 @@ export function blockers(d: AttentionSource): Notice[] {
       href: link("usage"),
       action: "See usage",
     });
-  } else if (m.walletOpen && m.walletAvailableUsd <= 0) {
+    // What a run now holds may come back when it ends.
+  } else if (m.walletOpen && m.walletAvailableUsd + m.walletHeldUsd < m.walletPerRunUsd) {
     out.push({
       id: "wallet",
       tone: "bad",
-      title: "The spend wallet is empty.",
-      detail: "No run starts until you add funds.",
+      title: m.walletAvailableUsd > 0 ? "The spend wallet cannot cover another run." : "The spend wallet is empty.",
+      detail: `No run starts until you add funds. Each one reserves ${usd(m.walletPerRunUsd)} first, and ${usd(m.walletAvailableUsd)} is left.`,
       href: link("usage"),
       action: "Add funds",
     });
@@ -231,6 +235,20 @@ export function attention(d: AttentionSource): Notice[] {
           : `The ${plugin.name} plugin has a problem`,
       detail: (plugin.error ?? "").slice(0, 160),
       href: link("plugins"),
+      action: "Open",
+    });
+  }
+  if (d.policyProblem !== null) {
+    out.push({
+      id: "policy",
+      tone: "bad",
+      title: "policy.json has a mistake",
+      detail:
+        `The agent keeps to the rules from before, and does not start again until it is right. ${d.policyProblem}`.slice(
+          0,
+          260,
+        ),
+      href: link("policy"),
       action: "Open",
     });
   }

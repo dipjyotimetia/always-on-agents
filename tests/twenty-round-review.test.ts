@@ -5,6 +5,7 @@ import path from "node:path";
 import { createOpenAiBrain } from "../src/agent/brains/openai.js";
 import { tracedComplete } from "../src/agent/traced.js";
 import { chatGptToken } from "../src/agent/brains/chatgpt-auth.js";
+import { fundAccount } from "../src/wallet/ledger.js";
 import { waitForReply, whyBlocked, whyGone } from "../src/cli/chat.js";
 import { loadConfig, type Config } from "../src/core/config.js";
 import { openDb, type Db } from "../src/core/db.js";
@@ -328,6 +329,16 @@ describe("nightporter chat", () => {
     expect(reasons).toHaveLength(1);
     expect(reasons[0]).toContain("MAX_RUNS_PER_DAY");
     expect(whyBlocked(db, config)).toBeUndefined();
+    // Not empty, and still too little for the reserve that every run takes.
+    fundAccount(db, {
+      accountId: "inbox:default",
+      amount: 1_930_000,
+      idempotencyKey: "k",
+      reason: "",
+      actor: "operator",
+    });
+    expect(whyBlocked(db, { ...config, maxBudgetUsdPerRun: 2 })).toContain("$1.93 left, and each run reserves $2.00");
+    expect(whyBlocked(db, { ...config, maxBudgetUsdPerRun: 1 })).toBeUndefined();
   });
 
   it("says when the agent is gone while a message waits", () => {

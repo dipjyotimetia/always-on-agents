@@ -11,6 +11,7 @@ import { executeSecretFill, executeSecretUse } from "./execute-secrets.js";
 import { enqueueOutbox } from "../outbox/store.js";
 import { formatExternal, parseExternalArgs } from "../outbox/external.js";
 import { loadPolicy, type Policy } from "../policy/policy.js";
+import { markRead } from "../memory/store.js";
 import { recordToolCall } from "../ops/tool-log.js";
 import type { ToolCallOutcome } from "../http/ui/types.js";
 import { createHash } from "node:crypto";
@@ -124,6 +125,8 @@ type ApprovedCallOptions = {
   browser?: BrowserManager;
   secrets?: SecretBroker;
   readAttachment?: AttachmentReader;
+  /** The run's own, so that a note read by an approved call counts as read. */
+  memoryRead?: Map<string, string>;
 };
 
 /** The tool name and arguments that rules know a stored call by. */
@@ -245,6 +248,10 @@ function queueExternal(opts: ApprovedCallOptions, row: DeferredCall, args: JsonO
 function runRuntimeTool(opts: ApprovedCallOptions, row: DeferredCall, args: JsonObject): JsonObject {
   const { db, config, secrets } = opts;
   if (!config) throw new Error("runtime config unavailable for approved tool");
+  const { path: note } = args;
+  // The operator saw what it says and approved replacing the note.
+  if (opts.memoryRead && row.tool_name === "write_memory" && typeof note === "string")
+    markRead(opts.memoryRead, config.memoryDir, note);
   return opts.guard(() => {
     const stored = db
       .query<{ transcript_json: string }, [string, string]>(
@@ -261,6 +268,7 @@ function runRuntimeTool(opts: ApprovedCallOptions, row: DeferredCall, args: Json
         sessionKey: row.session_key,
         taint,
         ...(secrets ? { secrets } : {}),
+        ...(opts.memoryRead ? { memoryRead: opts.memoryRead } : {}),
         eventIds: [],
         // A fork approved later copies the session as it was saved when the call was deferred.
         forkSnapshot: () => completeExchanges(parseTranscript(stored?.transcript_json ?? "[]")),

@@ -14,6 +14,19 @@ type RuntimeTool = {
   toArgs?: (input: JsonObject) => JsonObject;
 };
 
+/**
+ * What the prompt asks for in every run. The SDK would hold these back too until the model looks them up, which
+ * costs a run that only stays quiet another call to the model.
+ */
+const ALWAYS_LOADED: ReadonlySet<string> = new Set([
+  "notify_user",
+  "record_silence",
+  "write_memory",
+  "buffer_note",
+  "search_memory",
+  "search_sessions",
+]);
+
 const REQUEST_APPROVAL: RuntimeTool = {
   name: "request_approval",
   description:
@@ -58,7 +71,7 @@ const CORE: readonly RuntimeTool[] = [
   {
     name: "write_memory",
     description:
-      "Write an agent memory note, replacing the file. Start it with a # title and one line that says what it covers. notes/profile.md holds what you know about the operator and is part of every prompt.",
+      "Write an agent memory note, replacing the file: read a note that exists first, and keep what still holds. Start it with a # title and one line that says what it covers. notes/profile.md holds what you know about the operator and is part of every prompt.",
     shape: { path: z.string(), content: z.string() },
   },
   {
@@ -274,10 +287,16 @@ export function runtimeToolset(
     ...(has.attachments ? [READ_EMAIL_ATTACHMENT] : []),
   ].filter((item) => !(has.task && (item === REQUEST_APPROVAL || NOT_IN_TASKS.has(item.name))));
   const tools = offered.map(({ name, description, shape, toArgs }) =>
-    tool(name, description, shape, (input) => {
-      const args = recordOrEmpty(input);
-      return run(name, toArgs ? toArgs(args) : args);
-    }),
+    tool(
+      name,
+      description,
+      shape,
+      (input) => {
+        const args = recordOrEmpty(input);
+        return run(name, toArgs ? toArgs(args) : args);
+      },
+      { alwaysLoad: ALWAYS_LOADED.has(name) },
+    ),
   );
   return {
     forSubagents: offered.map((item) => item.name).filter((name) => !PARENT_ONLY.has(name)),

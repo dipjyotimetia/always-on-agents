@@ -8,6 +8,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -322,6 +323,19 @@ describe("backup and restore", () => {
     });
     expect(fromEnv.manifest.vaultKey).toBe("env");
     expect(fromEnv.manifest.files.some((file) => file.path === "data/secrets/vault.key")).toBe(false);
+  });
+
+  it("restores files with the date of their last change, which recalled notes carry", async () => {
+    const { config: source } = await seed();
+    const changed = new Date("2026-03-04T05:06:07.000Z");
+    const note = (config: Config) => path.join(config.memoryDir, "notes", "car.md");
+    writeFileSync(note(source), "# Car\nSkoda");
+    utimesSync(note(source), changed, changed);
+    const out = path.join(root, "dated.npbak");
+    await createBackup({ config: source, out });
+    const target = configFor("dated");
+    await restoreBackup({ config: target, input: out });
+    expect(statSync(note(target)).mtime).toEqual(changed);
   });
 
   it("includes the workspace only when asked and restores it", async () => {

@@ -12,6 +12,8 @@ const WAIT_MS = 3_000;
 const REQUEST_MS = 60_000;
 const PAUSE_MS = 60_000;
 const BATCH = 64;
+/** Fits in every embeddings model in use, the smallest of which take 256 tokens. */
+const SHORT_CHARS = 500;
 /** Beyond this many facts, the oldest are found by word alone. */
 const MAX_TEXTS = 10_000;
 
@@ -27,6 +29,9 @@ class EmbeddingsError extends Error {
     this.status = status;
   }
 }
+
+/** What services answer to a text longer than the model takes. */
+const tooMuch = (error: unknown) => error instanceof EmbeddingsError && [400, 413, 422].includes(error.status);
 
 type Settings = Pick<Config, "embeddingsUrl" | "embeddingsModel" | "embeddingsApiKey" | "memoryDir">;
 
@@ -59,7 +64,7 @@ export class NoteMeanings {
     const wait = AbortSignal.any([AbortSignal.timeout(WAIT_MS), this.#closed.signal, ...(signal ? [signal] : [])]);
     let of: Float32Array | undefined;
     try {
-      [of] = await this.#embed([question], wait);
+      of = await this.#meaningOf(question, wait);
     } catch (error) {
       // Busy with the notes, it may only be late.
       if (!signal?.aborted && !this.#filling) this.#pause(error);
@@ -73,6 +78,17 @@ export class NoteMeanings {
     wait.addEventListener("abort", () => resolve(), { once: true });
     if (!wait.aborted) await Promise.race([this.#filling, late]);
     return { of, part: (text) => this.#vectors.get(text) };
+  }
+
+  /** A long message may be more than the model takes. Its start says what it is about, and is no reason to pause. */
+  async #meaningOf(question: string, wait: AbortSignal): Promise<Float32Array | undefined> {
+    try {
+      return (await this.#embed([question], wait))[0];
+    } catch (error) {
+      if (!tooMuch(error) || question.length <= SHORT_CHARS) throw error;
+      // Masked before it is cut: half a secret would not be known as one.
+      return (await this.#embed([this.#redact(question).slice(0, SHORT_CHARS)], wait))[0];
+    }
   }
 
   close(): void {
@@ -98,7 +114,7 @@ export class NoteMeanings {
       for (const [index, text] of texts.entries()) this.#vectors.set(text, vectors[index] ?? new Float32Array());
     } catch (error) {
       // One text it cannot take, such as one too long for the model, must not keep out the others.
-      if (!(error instanceof EmbeddingsError && [400, 413, 422].includes(error.status))) throw error;
+      if (!tooMuch(error)) throw error;
       const [only] = texts;
       if (texts.length === 1 && only !== undefined) this.#vectors.set(only, new Float32Array());
       else for (const text of texts) await this.#add([text]);
@@ -114,7 +130,7 @@ export class NoteMeanings {
           "content-type": "application/json",
           ...(embeddingsApiKey ? { authorization: `Bearer ${embeddingsApiKey}` } : {}),
         },
-        body: JSON.stringify({ model: embeddingsModel, input: texts.map(this.#redact) }),
+        body: JSON.stringify({ model: embeddingsModel, input: texts.map((text) => this.#redact(text).toWellFormed()) }),
         redirect: "error",
         signal,
       });

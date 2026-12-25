@@ -226,7 +226,7 @@ Or paste it on the Models screen, under Anthropic, and choose **Use**.
 - The [differences between the engines](architecture.md#engines) apply. For example, only the native engine offers secret tools, plugin tools and remote MCP servers.
 - `ANTHROPIC_BASE_URL` must stay at its default.
 
-**When a plan is used up**, the message waits and is tried again for about six hours, as in any outage. After that it is in the dead-letter list, where you can retry it. The costs shown for a subscription are what the same tokens would cost with an API key; you are not billed for them, but the budgets still count them.
+**When a plan is used up**, the message waits and is tried again for about six hours, as in any outage. After that it is in the dead-letter list, where you can retry it. It is the same when Claude no longer accepts your plan's token, because it ran out after a year or you revoked it: enter a new one. What waits is tried again at once when you sign in, enter a key or choose another model on the Models screen. The costs shown for a subscription are what the same tokens would cost with an API key; you are not billed for them, but the budgets still count them.
 
 **Gemini** has no subscription option: Google [does not let](https://www.geminicli.com/docs/resources/tos-privacy) other software use the sign-in of its own tools, and may suspend an account over it.
 
@@ -341,7 +341,7 @@ EMBEDDINGS_MODEL=all-minilm
 - **What is sent:** the text of your notes, goals and progress files, your messages, and what the agent searches for. Values of secrets the agent has used since it started are masked, and notes written from untrusted content are left out. With a service outside your machine, that text leaves it.
 - **When:** each fact once after a start and again when it changes, and each message. The vectors are kept in memory alone.
 - **Cost:** a service that charges bills you directly; its use is not part of the agent's budgets. More messages also get the full 4,000 characters of notes, about 1,000 tokens.
-- **When it fails:** a message waits at most 3 seconds, then notes are found by word. The log says `memory.embeddings_failed`, and the service is tried again after a minute.
+- **When it fails:** a message waits at most 3 seconds, then notes are found by word. A message longer than the model takes is looked up by its first 500 characters. The log says `memory.embeddings_failed`, and the service is tried again after a minute.
 
 ### Delivery and identity
 

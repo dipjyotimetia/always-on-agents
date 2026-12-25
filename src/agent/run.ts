@@ -1,5 +1,8 @@
+import { randomUUID } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import type { Config } from "../core/config.js";
-import type { Db } from "../core/db.js";
+import { type Db, nowIso } from "../core/db.js";
 import type { InboxEvent } from "../inbox/store.js";
 import type { LiveBus, LiveRun } from "../ops/live.js";
 import { roundUsd } from "../ops/pricing.js";
@@ -17,7 +20,7 @@ import type { AgentDefinition } from "./custom-agents.js";
 import type { AgentMessage, Brain, ModelUsage, RunOutcome, TokenUsage } from "./types.js";
 
 /*
- * What the two engines share: what a run is given, what it returns, and its row in run_log.
+ * What the two engines share: what a run is given, what it returns, its row in run_log and its transcript file.
  */
 
 export interface RunServices {
@@ -160,5 +163,35 @@ export function logRun(db: Db, run: FinishedRun): void {
     run.agent ?? null,
     roundUsd(run.usage.costUsd),
     currentTraceId() ?? null,
+  );
+}
+
+/** One file for each run in DATA_DIR/transcripts, for people and the evals to read. */
+export function persistTranscriptFile(
+  config: Config,
+  sessionKey: string,
+  events: InboxEvent[],
+  transcript: AgentMessage[],
+  outcome: RunOutcome,
+): void {
+  mkdirSync(config.transcriptsDir, { recursive: true });
+  const file = path.join(
+    config.transcriptsDir,
+    `${sessionKey.replaceAll(/[^a-zA-Z0-9._-]/g, "_").slice(0, 80)}-${Date.now()}-${randomUUID()}.json`,
+  );
+  writeFileSync(
+    file,
+    JSON.stringify(
+      {
+        sessionKey,
+        eventIds: events.map((e) => e.id),
+        outcome,
+        transcript,
+        at: nowIso(),
+      },
+      null,
+      2,
+    ),
+    "utf8",
   );
 }

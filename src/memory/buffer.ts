@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { withoutFences } from "../policy/untrusted.js";
+import { localDay } from "../util/local-time.js";
 import { BUFFER_FILE, ensureMemoryLayout, readMemoryFile, writeMemoryFile } from "./store.js";
 
 /**
@@ -29,6 +30,8 @@ export const MAX_BUFFER_TEXT = 500;
 const UNTRUSTED_FILE = "notes/inferred.md";
 
 const LINE = /^- \[([a-z0-9]{6})\] /;
+
+export const isBufferLine = (line: string): boolean => LINE.test(line);
 
 export type BufferNote = { id: string; line: string };
 
@@ -107,7 +110,14 @@ export function appendBufferNote(
   return id;
 }
 
-/** Keep a note from an untrusted session in notes/inferred.md, newest last; past the limit the oldest go. */
+const UNTRUSTED_LINE = new RegExp(
+  `^- \\d{4}-\\d{2}-\\d{2} (?:${BUFFER_KINDS.join("|")}) (?:${BUFFER_SOURCES.join("|")}): `,
+);
+
+/**
+ * Keep a note from an untrusted session in notes/inferred.md, newest last; past the limit the oldest go.
+ * What the agent or the operator wrote there in another form stays.
+ */
 export function appendUntrustedNote(
   memoryDir: string,
   note: { text: string; kind: BufferKind; source: BufferSource; now?: Date },
@@ -115,14 +125,14 @@ export function appendUntrustedNote(
   const line = `- ${noteDate(note.now)} ${note.kind} ${note.source}: ${noteText(note.text)}`;
   ensureMemoryLayout(memoryDir);
   const lines = readMemoryFile(memoryDir, UNTRUSTED_FILE)
+    .trimEnd()
     .split("\n")
-    .filter((item) => item.startsWith("- "));
-  writeMemoryFile(
-    memoryDir,
-    UNTRUSTED_FILE,
-    `# Inferred notes\n\n${[...lines, line].slice(-MAX_BUFFER_NOTES).join("\n")}\n`,
-    { provenance: "inferred_untrusted" },
-  );
+    .filter((item) => item !== "(none yet)");
+  let extra = lines.filter((item) => UNTRUSTED_LINE.test(item)).length + 1 - MAX_BUFFER_NOTES;
+  const kept = lines.filter((item) => !UNTRUSTED_LINE.test(item) || extra-- <= 0);
+  const text = kept.join("\n").trimEnd();
+  const gap = UNTRUSTED_LINE.test(text.split("\n").at(-1) ?? "") ? "\n" : "\n\n";
+  writeMemoryFile(memoryDir, UNTRUSTED_FILE, `${text}${gap}${line}\n`, { provenance: "inferred_untrusted" });
   return UNTRUSTED_FILE;
 }
 
@@ -135,7 +145,7 @@ function noteText(raw: string): string {
 }
 
 function noteDate(now = new Date()): string {
-  return now.toISOString().slice(0, 10);
+  return localDay(now);
 }
 
 /** Remove exactly these notes. Notes appended since the caller read the buffer stay. */

@@ -1,9 +1,21 @@
 import { execFile } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { hostname } from "node:os";
 import path from "node:path";
 import type { Config } from "../core/config.js";
 import type { CheckpointDetail, CheckpointFile, CheckpointRow } from "../http/ui/types.js";
 import { InputError } from "../util/errors.js";
+import { processAlive } from "../util/process-alive.js";
 import { isJobCopy } from "./workspace.js";
 
 const storeDir = (config: Config) => path.join(config.checkpointsDir, "store.git");
@@ -56,6 +68,7 @@ const LOCK_WAIT_MS = 3_000;
 function runGit(config: Config, argv: string[], args: string[], input = ""): Promise<GitResult> {
   return new Promise((resolve) => {
     const child = execFile("git", argv, gitOptions(config, bufferFor(args)), (error, stdout, stderr) => {
+      if (mark) rmSync(mark, { force: true });
       resolve({
         ok: !error,
         code: error?.code ?? null,
@@ -63,9 +76,50 @@ function runGit(config: Config, argv: string[], args: string[], input = ""): Pro
         out: `${stdout}${stderr}`.trim() || (error ? error.message : ""),
       });
     });
+    const mark = markRunning(config, child.pid);
     child.stdin?.on("error", () => undefined); // git may exit before it reads; its status says why
     child.stdin?.end(input);
   });
+}
+
+const RUNNING = /^running-(\d+)$/;
+
+/** Names the git at work in the store, so that a lock of one that was killed is known at once (see clearLeftovers). */
+function markRunning(config: Config, pid: number | undefined): string | undefined {
+  if (pid === undefined || !existsSync(storeDir(config))) return undefined;
+  const mark = path.join(storeDir(config), `running-${pid}`);
+  try {
+    writeFileSync(mark, processSpace());
+    return mark;
+  } catch {
+    return undefined; // a full disk: git says so itself
+  }
+}
+
+/** Where a process id means the same process: another container on the same volume counts its own. */
+function processSpace(): string {
+  try {
+    return readlinkSync("/proc/self/ns/pid");
+  } catch {
+    return hostname();
+  }
+}
+
+/**
+ * Whether every git named in the store was started here and has ended. No name at all proves nothing: an
+ * earlier version names none, and it may still be at work.
+ */
+function allEnded(config: Config): boolean {
+  const marks = namesIn(storeDir(config)).filter((name) => RUNNING.test(name));
+  const ended = (name: string) => {
+    try {
+      const space = readFileSync(path.join(storeDir(config), name), "utf8");
+      return space === processSpace() && !processAlive(Number(RUNNING.exec(name)?.[1]));
+    } catch {
+      return true; // it ended just now
+    }
+  };
+  return marks.length > 0 && marks.every(ended);
 }
 
 /**
@@ -85,19 +139,23 @@ function exclusive<T>(config: Config, run: () => Promise<T>): Promise<T> {
   return next;
 }
 
-/** These two have a line for every file in the workspace. */
+/** These have a line for every file in the workspace. */
 const LIST = ["ls-files", "--stage", "-z"];
 const NEW_FILES = ["ls-files", "--others", "--exclude-standard", "-z"];
+const CHANGED_FILES = ["ls-files", "--modified", "-z"];
 const bufferFor = (args: string[]) =>
-  args === LIST || args === NEW_FILES || args.includes("--name-only") ? 256_000_000 : undefined;
+  [LIST, NEW_FILES, CHANGED_FILES].includes(args) || args.includes("--name-only") ? 256_000_000 : undefined;
 
 /** What one checkpoint takes in from repositories in the workspace: more could outlast the time a git call gets. */
 const MAX_NEW = { files: 20_000, bytes: 256 * 1024 * 1024 };
+/** One file larger than this can take longer than that by itself, and then nothing at all would be saved. */
+const MAX_FILE = 1024 ** 3;
+const HUGE = "over 1 GB";
 const MAX_NESTING = 10;
 /** Never a file: while the index has it, git takes the folder for an ordinary one, and `git add` drops it again. */
 const FOLDER_ENTRY = ".nightporter-checkpoint";
 
-/** Repositories whose new files are not saved, and why. */
+/** Repositories whose new files are not saved, and huge files, and why. */
 type LeftOut = ReadonlyMap<string, string>;
 type Step<T> = Generator<[args: string[], input?: string], T | undefined, GitResult>;
 
@@ -114,10 +172,11 @@ const lines = (items: Iterable<string>) => [...items].map((item) => `${item}\0`)
  * and the files are saved as those of an ordinary folder: git then looks at nothing in .git but whether
  * it is a repository.
  *
- * A file that git may not read is left out: without the rest there would be no checkpoint at all.
+ * A file that git may not read, or a huge one, is left out: without the rest there would be no checkpoint at all.
  */
 function* updateIndex(config: Config): Step<LeftOut> {
   if ((yield* dropSubmodules()) === undefined) return undefined;
+  if (!(yield* dropGrown(config))) return undefined;
   // Twice at most: a repository that has taken the place of a saved file only shows after the first.
   for (let pass = 1; ; pass++) {
     const files = yield* newFiles();
@@ -138,6 +197,15 @@ function* updateIndex(config: Config): Step<LeftOut> {
     }
     if (settled || pass === 2) return leftOut;
   }
+}
+
+/** A saved file that has become huge since: no longer in the index, it is left out like a new one. */
+function* dropGrown(config: Config): Step<true> {
+  const listed = yield [CHANGED_FILES];
+  if (!listed.ok) return undefined;
+  const grown = [...new Set(fields(listed.stdout))].filter((name) => (statOf(config, name)?.size ?? 0) > MAX_FILE);
+  if (grown.length === 0) return true;
+  return (yield [["update-index", "-z", "--force-remove", "--stdin"], lines(grown)]).ok ? true : undefined;
 }
 
 function* dropSubmodules(): Step<number> {
@@ -169,16 +237,18 @@ function* newFiles(): Step<{ names: string[]; unsaved: LeftOut }> {
   }
 }
 
-/** The repositories whose new files do not fit in what one checkpoint takes in. */
+function statOf(config: Config, name: string) {
+  try {
+    return lstatSync(path.join(config.workspaceDir, name), { throwIfNoEntry: false });
+  } catch {
+    return undefined; // git leaves it out as well
+  }
+}
+
+/** Huge files, and the repositories whose new files do not fit in what one checkpoint takes in. */
 function tooLarge(config: Config, names: string[]): LeftOut {
   const repos = new Map<string, string | undefined>();
-  const stat = (name: string) => {
-    try {
-      return lstatSync(path.join(config.workspaceDir, name), { throwIfNoEntry: false });
-    } catch {
-      return undefined; // git leaves it out as well
-    }
-  };
+  const stat = (name: string) => statOf(config, name);
   const repoOf = (name: string): string | undefined => {
     const folder = path.posix.dirname(name);
     if (folder === ".") return undefined;
@@ -189,10 +259,15 @@ function tooLarge(config: Config, names: string[]): LeftOut {
   const used = new Map<string, { files: number; bytes: number }>();
   const total = { files: 0, bytes: 0 };
   for (const name of names) {
-    const repo = name.endsWith("/") ? undefined : repoOf(name);
+    if (name.endsWith("/")) continue;
+    const size = stat(name)?.size ?? 0;
+    if (size > MAX_FILE) {
+      full.set(name, HUGE);
+      continue;
+    }
+    const repo = repoOf(name);
     if (repo === undefined || full.has(repo)) continue;
     const own = used.get(repo) ?? { files: 0, bytes: 0 };
-    const size = stat(name)?.size ?? 0;
     used.set(repo, { files: own.files + 1, bytes: own.bytes + size });
     total.files += 1;
     total.bytes += size;
@@ -206,12 +281,17 @@ function tooLarge(config: Config, names: string[]): LeftOut {
 
 /** Longer than any git call here may take (see gitOptions). */
 const STALE_MS = 90_000;
+/** Long enough for a git that just started to be named in the store. */
+const DEAD_MS = 1_000;
+/** The locks a checkpoint takes. The others belong to git's own housekeeping, which runs on without being named. */
+const CHECKPOINT_LOCK = /^(index|HEAD|main|master)\.lock$/;
 
 /**
  * A git killed with the runtime, by a power cut or because it took too long leaves files behind. Every later
  * checkpoint would fail on its locks, and the half-written copy of a large file stays for each try.
  */
 function clearLeftovers(config: Config): void {
+  const dead = allEnded(config);
   const objects = path.join(storeDir(config), "objects");
   const kinds: [dir: string, leftover: RegExp][] = [
     [storeDir(config), /\.lock$/],
@@ -222,8 +302,18 @@ function clearLeftovers(config: Config): void {
     for (const name of namesIn(dir).filter((item) => leftover.test(item))) {
       const file = path.join(dir, name);
       const stat = statSync(file, { throwIfNoEntry: false });
-      if (stat?.isFile() && Date.now() - stat.mtimeMs > STALE_MS) rmSync(file, { force: true });
+      const limit = dead && CHECKPOINT_LOCK.test(name) ? DEAD_MS : STALE_MS;
+      if (stat?.isFile() && Date.now() - stat.mtimeMs > limit) rmSync(file, { force: true });
     }
+  }
+  // Once no lock is left to explain. No git call takes as long as the time limit, wherever it was started.
+  const locked = [storeDir(config), checkpointRefs(config)].some((dir) =>
+    namesIn(dir).some((n) => CHECKPOINT_LOCK.test(n)),
+  );
+  for (const name of namesIn(storeDir(config)).filter((item) => RUNNING.test(item))) {
+    const file = path.join(storeDir(config), name);
+    const old = Date.now() - (statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) > STALE_MS;
+    if (old || (dead && !locked)) rmSync(file, { force: true });
   }
 }
 
@@ -291,8 +381,11 @@ async function take(config: Config, label: string): Promise<Checkpoint | undefin
 
 function without(leftOut: LeftOut): string {
   if (leftOut.size === 0) return "";
-  const named = [...leftOut].slice(0, 3).map(([repo, why]) => `${repo.replace(/\s+/g, " ").slice(0, 80)} (${why})`);
-  return `, without new files in ${named.join(", ")}${leftOut.size > 3 ? ` and ${leftOut.size - 3} more` : ""}`;
+  const named = [...leftOut].slice(0, 3).map(([left, why]) => {
+    const name = `${left.replace(/\s+/g, " ").slice(0, 80)} (${why})`;
+    return why === HUGE ? name : `new files in ${name}`;
+  });
+  return `, without ${named.join(", ")}${leftOut.size > 3 ? ` and ${leftOut.size - 3} more` : ""}`;
 }
 
 async function snapshot(config: Config, label: string): Promise<Checkpoint | undefined> {
@@ -426,7 +519,7 @@ export function rollback(config: Config, id: string, file?: string): Promise<{ s
     const before = config.checkpoints ? (await snapshot(config, `before rollback to ${id}`))?.id : null;
     let saved = before;
     let unsaved = before ? await unsavedFiles(config, id, file) : [];
-    const never = unsaved.filter((name) => NEVER_SAVED.test(name));
+    const never = unsaved.filter((name) => NEVER_SAVED.test(name) || (statOf(config, name)?.size ?? 0) > MAX_FILE);
     const added = never.length > 0 ? [] : unsaved;
     if (never.length > 0) unsaved = never;
     if (added.length > 0) {
@@ -454,13 +547,27 @@ export function rollback(config: Config, id: string, file?: string): Promise<{ s
   });
 }
 
+/** Files that a checkpoint holds and that are huge now. No longer in the index, they would count as deleted. */
+async function hugeSince(config: Config, id: string, leftOut: LeftOut): Promise<string[]> {
+  const names = [...leftOut].filter(([, why]) => why === HUGE).map(([name]) => name);
+  if (names.length === 0) return [];
+  const held = await git(config, ["--literal-pathspecs", "ls-tree", "--name-only", "-z", id, "--", ...names]);
+  return fields(held.stdout);
+}
+
+const butNot = (names: string[]) =>
+  names.length === 0 ? [] : ["--", ".", ...names.map((name) => `:(exclude,literal)${name}`)];
+
 /** The size of each change since a checkpoint, as text. */
 export function diffCheckpoint(config: Config, id: string): Promise<string> {
   return exclusive(config, async () => {
     await findCheckpoint(config, id);
-    const diff = (await stage(config)) ? await git(config, ["diff", ...PLAIN_DIFF, "--stat", id]) : undefined;
-    if (!diff?.ok) throw new InputError("the workspace could not be compared with this checkpoint", 409);
-    return diff.stdout.trimEnd();
+    const leftOut = await stage(config);
+    if (!leftOut) throw new InputError("the workspace could not be compared with this checkpoint", 409);
+    const besides = await hugeSince(config, id, leftOut);
+    const diff = await git(config, ["diff", ...PLAIN_DIFF, "--stat", id, ...butNot(besides)]);
+    if (!diff.ok) throw new InputError("the workspace could not be compared with this checkpoint", 409);
+    return [diff.stdout.trimEnd(), ...besides.map((name) => ` ${name} is now ${HUGE}`)].filter(Boolean).join("\n");
   });
 }
 
@@ -473,12 +580,16 @@ const MAX_PATCH = 200_000;
 export function describeCheckpoint(config: Config, id: string): Promise<CheckpointDetail> {
   return exclusive(config, async () => {
     const row = await findCheckpoint(config, id);
-    if (!(await stage(config))) throw new InputError("the workspace could not be compared with this checkpoint", 409);
+    const leftOut = await stage(config);
+    if (!leftOut) throw new InputError("the workspace could not be compared with this checkpoint", 409);
+    const besides = await hugeSince(config, id, leftOut);
     const counts = await git(config, ["diff", ...PLAIN_DIFF, "--numstat", "-z", id]);
     const kinds = await git(config, ["diff", ...PLAIN_DIFF, "--name-status", "-z", id]);
     if (!counts.ok || !kinds.ok) throw new InputError("the workspace could not be compared with this checkpoint", 409);
-    const files = readChanges(counts.stdout, kinds.stdout);
-    const patch = await git(config, ["diff", ...PLAIN_DIFF, id]);
+    const files = readChanges(counts.stdout, kinds.stdout).map((file) =>
+      besides.includes(file.path) ? { path: file.path, change: "changed" as const, added: null, removed: null } : file,
+    );
+    const patch = await git(config, ["diff", ...PLAIN_DIFF, id, ...butNot(besides)]);
     return {
       ...row,
       files: files.slice(0, MAX_FILES),

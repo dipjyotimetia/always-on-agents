@@ -44,6 +44,15 @@ export function createElicitation(
   return id;
 }
 
+/** Whether a question of this server waits in this conversation, so that the operator knows of it. */
+export function asksAlready(db: Db, serverId: string, sessionKey: string): boolean {
+  return (
+    db
+      .query("SELECT 1 FROM mcp_elicitations WHERE server_id = ? AND session_key = ? AND status = 'pending' LIMIT 1")
+      .get(serverId, sessionKey) !== null
+  );
+}
+
 export function listPendingElicitations(db: Db): PublicElicitation[] {
   releaseStuckElicitations(db);
   const rows = db

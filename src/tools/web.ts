@@ -130,7 +130,7 @@ export async function fetchChecked(url: URL, addresses: readonly string[], init:
   throw failure instanceof Error ? failure : new Error(`could not reach ${name}`);
 }
 
-function decodeEntities(text: string): string {
+export function decodeEntities(text: string): string {
   return text
     .replace(/&nbsp;/g, " ")
     .replace(/&lt;/g, "<")

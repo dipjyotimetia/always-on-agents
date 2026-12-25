@@ -1,5 +1,6 @@
 import { idAt } from "../../src/gateway/discord/message.js";
 import type { GatewaySocketFactory } from "../../src/gateway/types.js";
+import { recordOrEmpty, stringField } from "../../src/util/json.js";
 
 type Message = {
   id: string;
@@ -16,6 +17,12 @@ type Written = { by?: string; ageMs?: number; file?: string; bot?: boolean; guil
 export class FakeDiscord {
   readonly history = new Map<string, Message[]>();
   readonly posted: { channel: string; content: string }[] = [];
+  /** Each posted message as it looks now, by its id. */
+  readonly shown = new Map<string, { channel: string; content: string; components: unknown[] }>();
+  /** Presses that Discord still takes an answer for: it forgets them after three seconds. */
+  private readonly presses = new Map<string, string>();
+  /** How often the client must send a heartbeat. */
+  heartbeatMs = 60_000;
   /** Nonces of posted messages: Discord posts a message with a known one no second time. */
   private readonly nonces = new Set<string>();
   /** Posts a message and then answers with a failure, this many times. */
@@ -64,6 +71,38 @@ export class FakeDiscord {
     return message.id;
   }
 
+  /** Someone presses the first button of the newest card that has this label. Discord drops the press when nobody is there. */
+  press(label: string, by = "111"): void {
+    const card = [...this.shown].reverse().find(([, { components }]) => JSON.stringify(components).includes(label));
+    if (!card) throw new Error(`no button ${label}`);
+    const [id, { channel, content, components }] = card;
+    const button = components
+      .flatMap((row) => {
+        const { components: buttons } = recordOrEmpty(row);
+        return Array.isArray(buttons) ? buttons.map(recordOrEmpty) : [];
+      })
+      .find((item) => stringField(item, "label") === label);
+    const token = `press-${++this.count}`;
+    const packet = {
+      op: 0,
+      t: "INTERACTION_CREATE",
+      s: this.count,
+      d: {
+        id: String(this.count),
+        token,
+        type: 3,
+        channel_id: channel,
+        user: { id: by, username: `user-${by}` },
+        data: { custom_id: stringField(button ?? {}, "custom_id") },
+        message: { id, content, components },
+      },
+    };
+    if (this.socket) {
+      this.presses.set(token, id);
+      this.socket.say(packet);
+    } else this.lost.push(packet);
+  }
+
   /** Discord drops the connection. */
   hangUp(code = 1006): void {
     this.socket?.end(code);
@@ -81,6 +120,20 @@ export class FakeDiscord {
       const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
       if (route === "/users/@me/channels" && body !== null && typeof body === "object" && "recipient_id" in body)
         return Response.json({ id: `9${String(body.recipient_id)}` });
+      const pressed = /^\/interactions\/\d+\/([^/]+)\/callback$/.exec(route)?.[1];
+      if (pressed !== undefined) {
+        const card = this.shown.get(this.presses.get(pressed) ?? "");
+        if (!card) return Response.json({ message: "Unknown interaction", code: 10062 }, { status: 404 });
+        this.presses.delete(pressed);
+        Object.assign(card, recordOrEmpty(body)["data"]);
+        return new Response(null, { status: 204 });
+      }
+      const edited = /^\/channels\/\w+\/messages\/(\d+)$/.exec(route)?.[1];
+      if (edited !== undefined && method === "PATCH") {
+        const card = this.shown.get(edited);
+        if (!card) return Response.json({ message: "Unknown Message", code: 10008 }, { status: 404 });
+        return Response.json({ id: edited, ...Object.assign(card, body) });
+      }
       const channel = /^\/channels\/(\w+)\/messages$/.exec(route)?.[1];
       if (channel === undefined) return Response.json({ message: "404" }, { status: 404 });
       if (method === "POST") {
@@ -92,7 +145,14 @@ export class FakeDiscord {
           this.losesAnswers--;
           return Response.json({ message: "bad gateway" }, { status: 502 });
         }
-        return Response.json({ id: "1" });
+        const id = String(++this.count);
+        const { content, components } = recordOrEmpty(body);
+        this.shown.set(id, {
+          channel,
+          content: typeof content === "string" ? content : "",
+          components: Array.isArray(components) ? components : [],
+        });
+        return Response.json({ id });
       }
       const before = url.searchParams.get("before");
       const older = (this.history.get(channel) ?? []).filter((item) => !before || BigInt(item.id) < BigInt(before));
@@ -106,7 +166,9 @@ export class FakeDiscord {
       if (this.socket === socket) this.socket = undefined;
     },
     onSend: (socket, op) => {
-      if (op === 2) {
+      // As in Discord's documentation: an acknowledgement has no other field.
+      if (op === 1) socket.say({ op: 11 });
+      else if (op === 2) {
         this.lost = [];
         this.socket = socket;
         socket.say({ op: 0, t: "READY", s: 1, d: { session_id: "s", resume_gateway_url: "wss://fake" } });
@@ -124,7 +186,7 @@ export class FakeDiscord {
         super(discord.hooks);
         queueMicrotask(() => {
           if (discord.refuseWith !== undefined) this.end(discord.refuseWith);
-          else this.say({ op: 10, d: { heartbeat_interval: 60_000 } });
+          else this.say({ op: 10, d: { heartbeat_interval: discord.heartbeatMs } });
         });
       }
     })(this);

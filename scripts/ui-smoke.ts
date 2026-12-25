@@ -600,10 +600,8 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await page.getByRole("option", { name: /vendors\.md/ }).waitFor({ timeout: 8_000 });
   await page.keyboard.press("Enter");
   await page.waitForURL(/#\/memory\/notes\/vendors\.md$/, { timeout: 4_000 });
-  // The browser reports the closed box a moment after closing it, and that report shuts one opened in between.
-  await page.locator("dialog[open]").waitFor({ state: "detached", timeout: 4_000 });
-  await page.waitForTimeout(250);
 
+  // At once: the browser reports the closed box a moment late, and that must not shut the one opened in between.
   await page.keyboard.press("Control+k");
   await page.getByRole("combobox", { name: /^Jump to/ }).fill(ids.goalSlug);
   await page.getByRole("option", { name: new RegExp(`^${ids.goalSlug}.*Goal$`) }).click();
@@ -1026,19 +1024,21 @@ function releaseFetch(url: string): Promise<Response> {
     published_at: new Date(Date.now() - days * 86_400_000).toISOString(),
     body: `${body}\n\n${NOTES_END}\n\n## Downloads\n\nhidden smoke text`,
   });
+  if (url.endsWith("/latest")) {
+    // The page leads to the newest release.
+    const page = new Response(null);
+    Object.defineProperty(page, "url", { value: url.replace(/latest$/, "tag/v99.1.0") });
+    return Promise.resolve(page);
+  }
   return Promise.resolve(
-    Response.json(
-      url.endsWith("/latest")
-        ? { tag_name: "v99.1.0" }
-        : [
-            release(
-              "99.1.0",
-              2,
-              "Faster starts, and routines that explain themselves.\n\n### What changed\n\n- Start in half the time ([#91](https://github.com/dipjyotimetia/nightporter/pull/91))\n- Say why a routine was skipped ([#92](https://github.com/dipjyotimetia/nightporter/pull/92))",
-            ),
-            release(appVersion(), 30, "The first release of Nightporter."),
-          ],
-    ),
+    Response.json([
+      release(
+        "99.1.0",
+        2,
+        "Faster starts, and routines that explain themselves.\n\n### What changed\n\n- Start in half the time ([#91](https://github.com/dipjyotimetia/nightporter/pull/91))\n- Say why a routine was skipped ([#92](https://github.com/dipjyotimetia/nightporter/pull/92))",
+      ),
+      release(appVersion(), 30, "The first release of Nightporter."),
+    ]),
   );
 }
 

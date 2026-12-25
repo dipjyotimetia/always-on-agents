@@ -1,3 +1,6 @@
+import type { Config } from "../core/config.js";
+import { ANTHROPIC_API } from "../core/config-checks.js";
+import { log } from "../ops/log.js";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { query, type HookCallback, type McpServerConfig, type Options } from "@anthropic-ai/claude-agent-sdk";
@@ -7,7 +10,7 @@ import { reportTask } from "../inbox/tasks.js";
 import { indexMessages } from "../memory/search.js";
 import { pendingNotes } from "../memory/buffer.js";
 import { activeGoals } from "../memory/goals.js";
-import { type Meaning, memoryPrefix } from "../memory/notes.js";
+import { type Meaning, memoryPrefix, shownWhole } from "../memory/notes.js";
 import { EMAIL_GUIDANCE } from "../outbox/external.js";
 import type { PluginHost } from "../plugins/host.js";
 import { DEFAULT_POLICY, type Policy } from "../policy/policy.js";
@@ -19,6 +22,7 @@ import { loadMcpConfig } from "../tools/mcp.js";
 import { namedPaths } from "../tools/read-command.js";
 import { errorMessage } from "../util/errors.js";
 import { asRecord, recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
+import { providerForModel, usesClaudeSubscription } from "./brains/label.js";
 import { MEMORY_AGENT, type AgentDefinition } from "./custom-agents.js";
 import { eventLinks, eventsTainted, readsReply, startedBy } from "./event-trust.js";
 import { currentTime, eventsPrompt, pausedNote, recalledFor, runtimeNotes, spokenIn } from "./injection.js";
@@ -28,6 +32,7 @@ import {
   finishWithoutModel,
   logRun,
   outOfTime,
+  persistTranscriptFile,
   type RunAgentOptions,
   type RunResult,
   type RunServices,
@@ -39,8 +44,9 @@ import { pluginHooks } from "./sdk/plugin-hooks.js";
 import { claudeCode, claudeCodeProblem, sdkEnv, sdkMcpServer, sdkSandbox } from "./sdk/process.js";
 import { runRuntimeTool, type RunEffects } from "./sdk/run-tool.js";
 import { runtimeToolset, type RuntimeToolset } from "./sdk/runtime-tools.js";
+import { SavedOutput } from "./sdk/saved-output.js";
 import { SdkToolLog } from "./sdk/tool-log.js";
-import { listsTool, READ_TOOLS, sdkTools, WRITE_TOOLS } from "./sdk/tool-names.js";
+import { listsTool, READ_TOOLS, RUN_TOOLS, sdkTools, WRITE_TOOLS } from "./sdk/tool-names.js";
 import { storedTotal, tokensJson } from "./sdk/usage.js";
 import type { SeenLinks } from "./seen-links.js";
 import { installedSkills } from "./skills.js";
@@ -83,6 +89,8 @@ type SdkRun = {
   links: SeenLinks;
   decisions: Decisions;
   effects: RunEffects;
+  /** See ToolContext. */
+  memoryRead: Map<string, string>;
 };
 
 /** What this run works with: the agent and task it is for, its policy, and whether its session is trusted. */
@@ -122,6 +130,7 @@ async function openRun(opts: SdkRunOptions, routine: SdkRun["routine"]): Promise
     guard,
     links: eventLinks(events),
     decisions,
+    memoryRead: shownWhole(opts.config.memoryDir),
     effects: {},
   };
 }
@@ -137,7 +146,7 @@ export async function runSdkAgent(given: SdkRunOptions): Promise<RunResult> {
   const session = loadSdkSession(db, inboxId, sessionKey);
   const run = await openRun(opts, preflight.kind === "run" ? preflight.routine : undefined);
   const { agent, fresh } = run;
-  const model = agent?.model ?? config.anthropicModel;
+  const model = claudeModel(agent, config) ?? config.anthropicModel;
   opts.runSpan?.set({
     "nightporter.tainted": run.taint.value,
     "gen_ai.provider.name": "anthropic",
@@ -152,7 +161,13 @@ export async function runSdkAgent(given: SdkRunOptions): Promise<RunResult> {
     ...claudeCode(),
     abortController: abort,
     model,
-    systemPrompt: { type: "preset", preset: "claude_code", append: systemPrompt(run, memoryPrefix(config.memoryDir)) },
+    systemPrompt: {
+      type: "preset",
+      preset: "claude_code",
+      append: systemPrompt(run, memoryPrefix(config.memoryDir)),
+      // Or the SDK would go on with the prompt a session began with, and so with what memory said that day.
+      snapshot: false,
+    },
   };
   const mcpServers = configuredMcpServers(config.mcpConfigPath, opts.services?.plugins);
   const meaning = await opts.services?.meanings?.of(spokenIn(opts.events), opts.signal);
@@ -197,13 +212,32 @@ export async function runSdkAgent(given: SdkRunOptions): Promise<RunResult> {
       saveAbortedUsage(run, conversation);
       throw caught;
     }
-    if (run.effects.deferredId === undefined) conversation.error = errorMessage(late ?? caught);
+    // After a result that reports an error the SDK throws as well, and then does not say which kind it was.
+    if (run.effects.deferredId === undefined)
+      conversation.error = late?.message ?? conversation.error ?? errorMessage(caught);
   } finally {
     calls.close();
     clearTimeout(wall);
     opts.signal?.removeEventListener("abort", onAbort);
   }
   return commitRun(run, conversation, prompt, earlier);
+}
+
+/** Models said once to be ignored. */
+const ignored = new Set<string>();
+
+/** The model an agent file names. For one of another provider the main model answers, as in the native engine without its key. */
+function claudeModel(agent: AgentDefinition | undefined, config: Config): string | undefined {
+  const model = agent?.model;
+  // A gateway has names of its own.
+  if (!model || config.anthropicBaseUrl !== ANTHROPIC_API) return model;
+  // OpenRouter's names begin with the vendor.
+  const provider = providerForModel(model) ?? (model.includes("/") ? "openrouter" : "anthropic");
+  if (provider === "anthropic") return model;
+  if (!ignored.has(model))
+    log.warn("agent.model_ignored", { agent: agent.name, model, reason: "ENGINE=claude-agent-sdk runs Claude only" });
+  ignored.add(model);
+  return undefined;
 }
 
 function loadSdkSession(
@@ -238,6 +272,7 @@ function offeredTools(run: SdkRun, signal: AbortSignal): RuntimeToolset {
       eventIds: opts.events.map((event) => event.id),
       plugins: services.plugins,
       meanings: services.meanings,
+      memoryRead: run.memoryRead,
     },
     services,
     agents: run.agents,
@@ -293,6 +328,7 @@ function queryOptions(run: SdkRun, toolset: RuntimeToolset, calls: SdkToolLog): 
     calls,
     folders: new Map<string, string>(),
     taints: new Map<string, boolean>(),
+    saved: new SavedOutput(),
   };
   const logResult = calls.resultHook(
     (name) => readsUntrusted(name, config) || BROWSER_TOOLS.has(name) || name === "read_email_attachment",
@@ -310,6 +346,8 @@ function queryOptions(run: SdkRun, toolset: RuntimeToolset, calls: SdkToolLog): 
   mkdirSync(sdkHome, { recursive: true });
   return {
     cwd: config.workspaceDir,
+    // Without a title the SDK asks a model for one, for every new session.
+    title: sessionKey,
     settingSources: [],
     permissionMode: "default",
     hooks: {
@@ -325,6 +363,7 @@ function queryOptions(run: SdkRun, toolset: RuntimeToolset, calls: SdkToolLog): 
       ...checks,
       inboxId,
       grants: decisions.grants,
+      memoryRead: run.memoryRead,
       ...(services.browser ? { browser: services.browser } : {}),
       onDeferred: (id) => {
         effects.deferredId = id;
@@ -332,7 +371,7 @@ function queryOptions(run: SdkRun, toolset: RuntimeToolset, calls: SdkToolLog): 
     }),
     // A subagent can only have tools the session offers, so an agent that may start one gets
     // the full set offered; the hook still holds the agent itself to its list.
-    ...(agentTools && !listsTool(agentTools, "Agent") ? { tools: sdkTools(agentTools) } : {}),
+    tools: agentTools && !listsTool(agentTools, "Agent") ? sdkTools(agentTools) : [...RUN_TOOLS],
     agents: Object.fromEntries(
       [...run.agents.values()].map((item) => [
         item.name,
@@ -340,7 +379,7 @@ function queryOptions(run: SdkRun, toolset: RuntimeToolset, calls: SdkToolLog): 
           description: item.description,
           prompt: item.prompt,
           ...(item.tools ? { tools: sdkTools(item.tools, toolset.forSubagents) } : {}),
-          ...(item.model ? { model: item.model } : {}),
+          model: claudeModel(item, opts.config) ?? "inherit",
           ...(item.maxTurns ? { maxTurns: item.maxTurns } : {}),
         },
       ]),
@@ -402,7 +441,7 @@ function searchHits(response: unknown): string {
   return JSON.stringify(Array.isArray(results) ? results.map((item) => recordOrEmpty(item)["content"] ?? null) : []);
 }
 
-/** The SDK keeps the prompt a session began with, so what only this run should know goes in requestText. */
+/** It comes before the conversation in the provider's cache, so what only this run should know goes in requestText. */
 function systemPrompt({ opts: { config }, services, agent, routine, isTask }: SdkRun, memory: string): string {
   const skills = installedSkills(config, services.plugins)
     .map((item) => `- ${item.name}: ${item.description}`)
@@ -478,8 +517,14 @@ function saveAbortedUsage({ opts, guard }: SdkRun, conversation: SdkConversation
   );
 }
 
+/** What the operator does about a plan's token that ran out, was revoked or was pasted wrong. The event waits for it. */
+const NEW_TOKEN =
+  "sign-in needed: Claude does not accept the token of your plan. Make a new one with `claude setup-token` and enter it on the Models screen";
+
 function outcomeOf({ effects, isTask, opts }: SdkRun, { error, apiFailure, finalText }: SdkConversation): RunOutcome {
   if (effects.deferredId) return { type: "deferred", deferredId: effects.deferredId, summary: "approval required" };
+  if (error && apiFailure === "authentication_failed" && usesClaudeSubscription(opts.config))
+    return { type: "error", error: `claude-agent-sdk: ${NEW_TOKEN} (${error})` };
   if (error) return { type: "error", error: `claude-agent-sdk: ${apiFailure ? `${apiFailure}: ` : ""}${error}` };
   if (effects.notified) return { type: "notified", body: effects.notified };
   if (effects.silenceReason === undefined && finalText.trim() && readsReply(opts.events)) return { type: "answered" };
@@ -499,23 +544,18 @@ function commitRun(
   const outcome = outcomeOf(run, conversation);
   if (finalText) opts.runSpan?.content("langfuse.observation.output", finalText);
   const asked: AgentMessage = { role: "user", content: prompt.slice(0, 20_000) };
-  const transcript: AgentMessage[] = [
-    asked,
-    ...(finalText ? [{ role: "assistant" as const, content: finalText }] : []),
-  ];
+  // Also what notify_user sent: another conversation looks up here whether the operator was already told.
   const said = [...new Set([run.effects.notified, finalText])].filter(Boolean).join("\n\n");
+  const transcript: AgentMessage[] = [asked, ...(said ? [{ role: "assistant" as const, content: said }] : [])];
   const kept = conversation.answered
-    ? compactMessages(
-        [...earlier, asked, ...(said ? [{ role: "assistant" as const, content: said }] : [])],
-        KEPT_MESSAGES,
-        KEPT_MESSAGES / 2,
-      )
+    ? compactMessages([...earlier, ...transcript], KEPT_MESSAGES, KEPT_MESSAGES / 2)
     : earlier;
   run.guard(() => {
     saveSdkSession(db, inboxId, sessionKey, conversation.state(), kept);
     if (outcome.type !== "error") run.routine?.onDone?.();
     if (taint.value) markSessionTainted(db, inboxId, sessionKey);
     indexMessages(db, inboxId, sessionKey, transcript);
+    persistTranscriptFile(config, sessionKey, events, transcript, outcome);
     logRun(db, { inboxId, sessionKey, events, outcome, usage, agent: agent?.name });
     if (task)
       reportTask(db, config, {

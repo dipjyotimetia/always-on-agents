@@ -1,5 +1,15 @@
 import { Database } from "bun:sqlite";
-import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import type { Config } from "../../core/config.js";
 import { openDb } from "../../core/db.js";
@@ -175,15 +185,16 @@ async function extractArchive(opts: RestoreOptions, now: Date, staging: Staging)
   ensurePrivateDir(work);
   ensurePrivateDir(dataRoot);
   try {
+    const target = (entry: string) => {
+      const [root = "", ...relative] = entry.split("/");
+      return targetFor(root === "data" ? dataRoot : workspaceRoot, relative.join("/"));
+    };
     const manifest = await readArchive(opts.input, opts.passphrase, async (entry, mode, _size, data) => {
-      const [root] = entry.split("/");
-      const relative = entry.slice((root ?? "").length + 1);
-      if (root === "data") {
-        await writeEntryFile(targetFor(dataRoot, relative), 0o600, data);
-      } else {
-        await writeEntryFile(targetFor(workspaceRoot, relative), (mode & 0o755) | 0o600, data);
-      }
+      await writeEntryFile(target(entry), entry.startsWith("data/") ? 0o600 : (mode & 0o755) | 0o600, data);
     });
+    for (const { path: entry, modified } of manifest.files) {
+      if (modified !== undefined) utimesSync(target(entry), modified / 1_000, modified / 1_000);
+    }
     const restoredDb = path.join(dataRoot, path.basename(config.dbPath));
     if (!existsSync(restoredDb)) throw new BackupError("archive has no database");
     const archiveSchema = checkDatabase(restoredDb);

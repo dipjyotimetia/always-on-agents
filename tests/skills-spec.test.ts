@@ -6,7 +6,14 @@ import { executeTool } from "../src/agent/tool-registry.js";
 import type { ToolResult } from "../src/agent/types.js";
 import { listCatalog } from "../src/http/ui/api.js";
 import { isSkillName, parseSkill } from "../src/memory/skill-format.js";
-import { listSkillFiles, proposeSkill, readSkillFile, scanSkills, skillSchedule } from "../src/memory/skills.js";
+import {
+  approveSkill,
+  listSkillFiles,
+  proposeSkill,
+  readSkillFile,
+  scanSkills,
+  skillSchedule,
+} from "../src/memory/skills.js";
 import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
 
 /** The Agent Skills format, https://agentskills.io/specification. */
@@ -144,6 +151,19 @@ describe("skill folders", () => {
     expect(() => readSkillFile(skill, "scripts")).toThrow(/not a file/);
     expect(() => readSkillFile(skill, "assets/logo.bin")).toThrow(/not a text file/);
     expect(() => readSkillFile(skill, "gone.md")).toThrow(/no file/);
+  });
+
+  it("keeps the files of an installed skill when a better version of its text is approved", () => {
+    const [skills, pending] = [path.join(root, "skills"), path.join(root, "pending")];
+    const installed = put(path.join(skills, "report"), {
+      "SKILL.md": doc("name: report", "description: Old"),
+      "references/style.md": "plain words",
+    });
+    proposeSkill(pending, "report", doc("name: report", "description: New"));
+    approveSkill(skills, pending, "report");
+    expect(scanSkills(skills).skills.map((item) => item.description)).toEqual(["New"]);
+    expect(readSkillFile(installed, "references/style.md")).toBe("plain words");
+    expect(scanSkills(pending).skills).toEqual([]);
   });
 
   it("does not store a proposal that breaks the format", () => {

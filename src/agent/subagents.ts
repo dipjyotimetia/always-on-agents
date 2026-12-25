@@ -243,6 +243,8 @@ async function runCandidate(
     // Each subagent drives its own tab so parallel browsing does not collide.
     browserKey: `${parent.sessionKey}#sub-${randomUUID()}`,
     links,
+    // What it reads, only it has seen.
+    memoryRead: new Map(),
   };
   const attempt: Attempt = {
     parent,

@@ -208,16 +208,16 @@ describe("an OAuth sign-in in progress", () => {
     expect((await get(base, `/mcp/oauth/callback?state=${state}&code=c`)).status).toBe(200);
 
     // Now it has tokens, which the server refuses and which cannot be refreshed.
-    for (const answer of [
-      { status: 503, body: { error: "server_error" } },
-      { status: 400, body: { error: "invalid_grant" } },
-    ]) {
+    for (const [answer, says] of [
+      [{ status: 503, body: { error: "server_error" } }, "asked again with the next run"],
+      [{ status: 400, body: { error: "invalid_grant" } }, "Connect this server from the control UI"],
+    ] as const) {
       refresh = () => answer;
       const again = await start(base, id);
       expect(again).not.toBe("");
       const pending = readPersistedAuth(runtime.db, id);
       expect(pending.oauthState).toBe(again);
-      await expect(testMcpServer(runtime.db, id, signal())).rejects.toThrow("Connect this server from the control UI");
+      await expect(testMcpServer(runtime.db, id, signal())).rejects.toThrow(says);
       expect(await mcpToolDefinitions(runtime.db, signal())).toEqual([]);
       expect(readPersistedAuth(runtime.db, id)).toEqual(pending);
       expect((await get(base, `/mcp/oauth/callback?state=${again}&code=c`)).status).toBe(200);

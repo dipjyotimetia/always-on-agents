@@ -30,7 +30,7 @@ To change the events of a webhook, run `webhook add` again with the same name an
 | `slack` | `X-Slack-Signature`, at most five minutes old. Answers the address check. | `app_mention`, `message` |
 | `linear` | `Linear-Signature`, at most five minutes old | `Issue.create` |
 | `sentry` | `Sentry-Hook-Signature` | `issue.created` |
-| `standard` | [Standard Webhooks](https://www.standardwebhooks.com/), used by Svix, OpenAI and others, at most five minutes old | the payload's `type` |
+| `standard` | [Standard Webhooks](https://www.standardwebhooks.com/), used by OpenAI and others, at most five minutes old. Also what services that send through Svix use, such as Clerk and Resend, whose headers start with `svix-` | the payload's `type` |
 | `hmac` | An HMAC-SHA256 of the body in the header you name with `--header`. `--prefix` and `--encoding hex` or `base64` describe how it is written. | the payload's `type` or `event` |
 | `token` | A fixed token in the header you name, with or without `Bearer`. Use it only when the service cannot sign. | the payload's `type` or `event` |
 

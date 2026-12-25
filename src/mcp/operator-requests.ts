@@ -1,12 +1,14 @@
 import { z } from "zod";
 import type { Db } from "../core/db.js";
 import { log } from "../ops/log.js";
+import { enqueueOutbox } from "../outbox/store.js";
 import { asError } from "../util/errors.js";
 import { expectShape, isRecord, recordOrEmpty, stringField, type JsonObject } from "../util/json.js";
 import {
   buildInputResponses,
   claimElicitation,
   closeElicitation,
+  asksAlready,
   createElicitation,
   finishElicitation,
   restoreElicitation,
@@ -105,7 +107,21 @@ async function sample(asked: Asked, params: JsonObject) {
   return expectShape(samplingResultSchema, value, "sampling answer");
 }
 
+/** Only the control UI has the form, and the operator may be elsewhere. The server's words stay there. */
+function tellOperator(db: Db, id: string, server: string, { inboxId, sessionKey }: McpSession): void {
+  enqueueOutbox(db, {
+    inboxId,
+    channel: "notification",
+    body:
+      `The MCP server ${server} asks you something, and I wait for your answer until my time for this run is over. ` +
+      "Answer it in the control UI, under MCP servers. It cannot be answered here.",
+    meta: { sessionKey },
+    idempotencyKey: `elicitation:${id}`,
+  });
+}
+
 function waitForOperator({ db, server, signal, session }: Asked, method: string, params: JsonObject): Promise<unknown> {
+  const told = asksAlready(db, server.id, session.sessionKey);
   const id = createElicitation(db, {
     serverId: server.id,
     inboxId: session.inboxId,
@@ -115,6 +131,7 @@ function waitForOperator({ db, server, signal, session }: Asked, method: string,
     manual: { ask: { method, params } },
     auto: {},
   });
+  if (!told) tellOperator(db, id, server.name, session);
   return new Promise((resolve, reject) => {
     const finish = (error?: unknown, value?: unknown) => {
       waiters.delete(id);

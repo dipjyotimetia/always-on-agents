@@ -37,8 +37,10 @@ import { approvalSummary } from "../approval-summary.js";
 import { ALWAYS_DEFERS, CORE_TOOLS, MEMORY_PATH_TOOLS, PARENT_ONLY } from "../tool-sets.js";
 import type { SeenLinks } from "../seen-links.js";
 import { argText } from "../catalog/define.js";
+import type { SavedOutput } from "./saved-output.js";
+import { markRead } from "../../memory/store.js";
 import type { SdkToolLog } from "./tool-log.js";
-import { listsTool, READ_TOOLS, sdkToolName, WRITE_TOOLS } from "./tool-names.js";
+import { listsTool, MCP_RESOURCE_TOOLS, READ_TOOLS, sdkToolName, WRITE_TOOLS } from "./tool-names.js";
 
 /*
  * Every call the SDK wants to make passes here twice: the PreToolUse hook sees all of them and
@@ -184,9 +186,28 @@ async function refusedUrl(config: Config, name: string, input: Record<string, un
   }
 }
 
+const namedFile = (input: Record<string, unknown>): string | undefined =>
+  stringField(input, "file_path") ?? stringField(input, "notebook_path") ?? stringField(input, "path");
+
+/** The real path of a call that reads a file the SDK saved for this conversation. */
+function savedFile(
+  opts: { config: Config; saved?: SavedOutput },
+  name: string,
+  input: Record<string, unknown>,
+  cwd?: string,
+): string | undefined {
+  const named = name === "Read" || name === "Grep" ? namedFile(input) : undefined;
+  if (named === undefined || !opts.saved) return undefined;
+  try {
+    return opts.saved.find(namedPath(opts.config, name, named, cwd));
+  } catch {
+    return undefined;
+  }
+}
+
 /** The real path a file tool is about to touch, if it names one. Throws when it may not touch it. */
 function resolveTarget(config: Config, name: string, input: Record<string, unknown>, cwd?: string): string | undefined {
-  const named = stringField(input, "file_path") ?? stringField(input, "notebook_path") ?? stringField(input, "path");
+  const named = namedFile(input);
   const target = named === undefined ? undefined : namedPath(config, name, named, cwd);
   if (MEMORY_PATH_TOOLS.has(name)) {
     return named === undefined ? undefined : realResolve(path.resolve(config.memoryDir, named));
@@ -228,6 +249,7 @@ function precheck(
     startedBy?: RunStarter;
     links?: SeenLinks;
     db?: Db;
+    saved?: SavedOutput;
   },
   name: string,
   input: Record<string, unknown>,
@@ -235,7 +257,7 @@ function precheck(
 ): PolicyVerdict {
   let resolvedPath: string | undefined;
   try {
-    resolvedPath = resolveTarget(opts.config, name, input, cwd);
+    resolvedPath = savedFile(opts, name, input, cwd) ?? resolveTarget(opts.config, name, input, cwd);
   } catch (error) {
     return { decision: "deny", reason: errorMessage(error) };
   }
@@ -274,6 +296,7 @@ export function readsUntrusted(name: string, config: Config): boolean {
     name.startsWith("mcp__") ||
     name === "WebFetch" ||
     name === "WebSearch" ||
+    MCP_RESOURCE_TOOLS.has(name) ||
     name === "read_email_attachment" ||
     (BROWSER_TOOLS.has(name) && name !== "browser_screenshot" && name !== "browser_close")
   );
@@ -309,6 +332,8 @@ export function createPolicyHook(opts: {
   folders?: Map<string, string>;
   /** Filled with whether the session was untrusted when each call was made, for the gate as well. */
   taints?: Map<string, boolean>;
+  /** The files the SDK saved for this conversation; the hook learns which one it is. */
+  saved?: SavedOutput;
   calls?: SdkToolLog;
   /** Asks the plugins; the answer is why the call must not run. */
   askPlugins?: (call: { id: string; name: string; args: Record<string, unknown> }) => Promise<string | undefined>;
@@ -316,7 +341,14 @@ export function createPolicyHook(opts: {
   const check = async (input: PreToolUseHookInput): Promise<HookJSONOutput> => {
     const args = recordOrEmpty(input.tool_input);
     const name = sdkToolName(input.tool_name, input.mcp_server);
-    opts.calls?.open(input.tool_use_id, { tool: name, args, agent: input.agent_type, tainted: opts.taint.value });
+    opts.saved?.follow(opts.config, input.transcript_path);
+    opts.calls?.open(input.tool_use_id, {
+      tool: name,
+      args,
+      agent: input.agent_type,
+      tainted: opts.taint.value,
+      savedOutput: savedFile(opts, name, args, input.cwd) !== undefined,
+    });
     // Bash keeps its folder between calls, so checks use the session's current one.
     const barred = notForAgent(opts.agentTools, name, input.agent_id !== undefined);
     const objection = barred ? undefined : await opts.askPlugins?.({ id: input.tool_use_id, name, args });
@@ -387,10 +419,14 @@ export function createPermissionGate(opts: {
   browser?: BrowserManager;
   guard: <T>(work: () => T) => T;
   grants: Map<string, string>;
+  /** The versions of memory files this run has seen (see ToolContext). */
+  memoryRead?: Map<string, string>;
   onDeferred: (id: string) => void;
   agentTools?: readonly string[] | undefined;
   folders?: Map<string, string>;
   taints?: Map<string, boolean>;
+  /** The files the SDK saved for this conversation; the hook learns which one it is. */
+  saved?: SavedOutput;
   calls?: SdkToolLog;
 }): CanUseTool {
   return async (toolName, input, options): Promise<PermissionResult> => {
@@ -419,6 +455,9 @@ export function createPermissionGate(opts: {
       opts.grants.delete(key);
       opts.calls?.approved(options.toolUseID);
       opts.guard(() => markDeferredExecuted(opts.db, granted, { executedBy: "claude-agent-sdk" }));
+      // The operator saw what it says and approved replacing the note, which this run need not have read.
+      if (name === "write_memory" && opts.memoryRead && typeof input["path"] === "string")
+        markRead(opts.memoryRead, opts.config.memoryDir, input["path"]);
       await saveBefore(opts.config, name, input);
       if (readsUntrusted(name, opts.config)) opts.taint.value = true;
       return { behavior: "allow" };

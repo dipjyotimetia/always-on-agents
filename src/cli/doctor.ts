@@ -12,7 +12,7 @@ import { isStopped } from "../core/stop.js";
 import { brokenLinks, linkStates } from "../gateway/links.js";
 import type { ExposureReport, LocalMcpServer } from "../http/ui/types.js";
 import { verifier } from "../operator/sessions.js";
-import { BACKUP_EVERY_MS, latestBackupAge } from "../ops/auto-backup.js";
+import { BACKUP_EVERY_MS, latestBackupAge, latestCopyAge } from "../ops/auto-backup.js";
 import { passphraseProblem } from "../ops/backup/crypto.js";
 import { liveLeases } from "../ops/backup/restore.js";
 import type { installationDoctor } from "./installation.js";
@@ -269,6 +269,11 @@ function connectionChecks({ config, db }: DoctorFacts): Check[] {
   });
 }
 
+function copyPlace(dir: string, age: number | null): string {
+  if (age === null) return `not yet copied to ${dir}; the running agent does that within the hour`;
+  return age < BACKUP_EVERY_MS ? `copied to ${dir}` : `last copied to ${dir} ${duration(age)} ago`;
+}
+
 function backupCheck({ config, db }: DoctorFacts): Check {
   const name = "Backup";
   if (config.backupKeep === 0)
@@ -295,7 +300,7 @@ function backupCheck({ config, db }: DoctorFacts): Check {
       fix: "nightporter config set BACKUP_PASSPHRASE_FILE=<a file with a passphrase you also keep elsewhere>",
     };
   const place = config.backupCopyDir
-    ? `copied to ${config.backupCopyDir}`
+    ? copyPlace(config.backupCopyDir, latestCopyAge(config, db))
     : "on this disk only; set BACKUP_COPY_DIR to also keep them elsewhere";
   const age = latestBackupAge(config);
   if (age === null) return { status: "ok", name, detail: `none yet; the running agent makes one every day (${place})` };

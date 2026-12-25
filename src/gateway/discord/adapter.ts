@@ -8,9 +8,9 @@ import { ApprovalConflict, submitApproval } from "../../permissions/defer.js";
 import { DeliveryRejected, DeliveryUnreachable, throwIfUnreachable, type Delivery } from "../../outbox/dispatcher.js";
 import { z } from "zod";
 import { Link } from "../links.js";
-import { approvalCard } from "./approval-card.js";
-import { CatchUp, REQUEST_MS } from "./catch-up.js";
-import { definitelyRefused, DiscordClient, DiscordHttpError, MESSAGE_LENGTH } from "./client.js";
+import { approvalCard, cardMessageSchema, keepCard, refreshCards, showDecision } from "./approval-card.js";
+import { CatchUp } from "./catch-up.js";
+import { definitelyRefused, DiscordClient, DiscordHttpError, MESSAGE_LENGTH, REQUEST_MS } from "./client.js";
 import { handleCommand } from "./commands.js";
 import { runGateway } from "./gateway.js";
 import { commandIn, discordUserSchema, hasNoText, isWritten, messageSchema, type DiscordMessage } from "./message.js";
@@ -43,7 +43,7 @@ const interactionCreateSchema = z.object({
   data: z.object({ custom_id: z.string().nullish() }).nullish(),
   member: z.object({ user: discordUserSchema }).nullish(),
   user: discordUserSchema.nullish(),
-  message: z.object({ content: z.string().nullish() }).nullish(),
+  message: cardMessageSchema.nullish(),
 });
 
 type InteractionCreate = z.infer<typeof interactionCreateSchema>;
@@ -202,7 +202,12 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
   async function onInteraction(interaction: InteractionCreate): Promise<void> {
     if (interaction.type !== 3) return; // message component
     const callback = (body: unknown) =>
-      client.call("POST", `/interactions/${interaction.id}/${interaction.token}/callback`, body);
+      client.call(
+        "POST",
+        `/interactions/${interaction.id}/${interaction.token}/callback`,
+        body,
+        AbortSignal.timeout(REQUEST_MS),
+      );
     const user = interaction.member?.user ?? interaction.user;
     if (!user || !allowed.has(user.id) || !channelAllowed(interaction.channel_id, interaction.guild_id)) {
       await callback({ type: 4, data: { content: "Not authorized.", flags: 64 } });
@@ -236,20 +241,19 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
     } catch (error) {
       note = error instanceof ApprovalConflict ? `Not applied: ${error.message}` : "Failed to record the decision";
     }
-    await callback({
-      type: 7, // update the message: show the decision and remove the buttons
-      data: {
-        content: `${(interaction.message?.content ?? "").slice(0, 1900)}\n\n**${note}** by <@${user.id}>`,
-        components: [],
-        allowed_mentions: { parse: [] },
-      },
-    });
+    await showDecision(
+      { db: opts.db, client, answer: callback },
+      { deferredId, channel: interaction.channel_id, message: interaction.message },
+      `**${note}** by <@${user.id}>`,
+    );
   }
 
   async function handleDispatch(type: string, data: unknown): Promise<void> {
     // Sent for a new connection, never for a resumed one: Discord has then replayed what was missed.
     if (type === "READY") {
-      if (stop) catchUp.start(stop);
+      if (!stop) return;
+      catchUp.start(stop);
+      await refreshCards(opts.db, client, approvals, stop);
     } else if (type === "MESSAGE_CREATE") await onMessage(expectShape(messageSchema, data, "discord MESSAGE_CREATE"));
     else if (type === "INTERACTION_CREATE")
       await onInteraction(expectShape(interactionCreateSchema, data, "discord INTERACTION_CREATE"));
@@ -260,8 +264,10 @@ export function createDiscordAdapter(opts: DiscordOptions): ChatAdapter & {
     const deferredId = stringField(message.meta, "deferredId");
     if (message.channel === "approval" && deferredId !== undefined) {
       const { content, extra } = approvalCard(opts.db, message, deferredId, approvals);
-      await client.send(channelId, content, extra, signal, false, nonceOf(message, 0));
+      const posted = await client.send(channelId, content, extra, signal, false, nonceOf(message, 0));
       onPosted();
+      if (extra["components"] !== undefined)
+        keepCard(opts.db, deferredId, { channel: channelId, message: posted, body: message.body.split("\n")[0] ?? "" });
       return;
     }
     const prefix =

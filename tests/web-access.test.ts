@@ -307,6 +307,7 @@ describe("web search", () => {
         asked = new URL(request.url).search;
         return Response.json({
           results: [
+            { title: "A metric", url: null, content: "42" },
             { title: "One <b>x</b>", url: "https://one.example/", content: "first" },
             { title: null, url: "https://two.example/" },
           ],
@@ -347,7 +348,9 @@ describe("web search", () => {
       async (_url: unknown, init?: RequestInit) => {
         headers = new Headers(init?.headers);
         return Response.json(
-          { web: { results: [{ title: "T", url: "https://t.example/", description: "D" }] } },
+          {
+            web: { results: [{ title: "T", url: "https://t.example/", description: "It&#x27;s <strong>D</strong>" }] },
+          },
           { status },
         );
       },
@@ -357,7 +360,7 @@ describe("web search", () => {
       globalThis.fetch = real;
     });
     const settings = { ...runtime.config, braveSearchApiKey: "brave-key" };
-    expect(await webSearch(settings, "q")).toContain("https://t.example/");
+    expect(await webSearch(settings, "q")).toContain("https://t.example/\n   It's D");
     expect(headers.get("x-subscription-token")).toBe("brave-key");
     status = 401;
     await expect(webSearch(settings, "q")).rejects.toThrow("401");
@@ -407,6 +410,28 @@ describe("browser egress proxy", () => {
       body: "private null",
     });
     expect((await ask(strict.server, `${base}/`, `${strict.username}:${strict.password}`)).status).toBe(403);
+  });
+});
+
+describe("a command held to a list of hosts", () => {
+  it("tells a host it may not reach from one that does not answer", async () => {
+    const socket = path.join(root, "egress.sock");
+    const proxy = await startEgressProxy(true, { socket, allows: (url) => url.hostname !== "other.example" });
+    cleanups.push(() => proxy.close());
+    const connect = (target: string) =>
+      new Promise<number | undefined>((resolve, reject) => {
+        http
+          .request({ socketPath: socket, method: "CONNECT", path: target })
+          .on("connect", (response, tunnel) => {
+            tunnel.destroy();
+            resolve(response.statusCode);
+          })
+          .on("error", reject)
+          .end();
+      });
+    expect(await connect("other.example:443")).toBe(403);
+    expect(await connect("127.0.0.1:1")).toBe(502);
+    expect(await connect("does-not-exist.invalid:443")).toBe(502);
   });
 });
 

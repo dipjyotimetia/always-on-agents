@@ -13,6 +13,10 @@ import {
 
 /** What a sign-in leaves behind, read and written for the settings it was made with. */
 
+/** The service was down or unreachable: the sign-in itself still holds. */
+export const RENEW_LATER =
+  "The sign-in service did not renew the access just now. It is asked again with the next run. If this goes on, sign in again in the control UI";
+
 /** False once the operator has removed the server, or changed what it signs in to. */
 export function current(db: Db, server: RuntimeMcpServer): boolean {
   const now = loadMcpRuntime(db, server.id);

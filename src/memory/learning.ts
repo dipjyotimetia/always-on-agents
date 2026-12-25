@@ -3,6 +3,7 @@ import { isSessionTainted } from "../core/db.js";
 import { OPERATOR_SOURCES } from "../inbox/store.js";
 import { withoutFences } from "../policy/untrusted.js";
 import { recordOrEmpty, stringField, tryParseJson } from "../util/json.js";
+import { localMinute } from "../util/local-time.js";
 import { listBufferNotes } from "./buffer.js";
 import { repliesSince } from "./search.js";
 
@@ -142,7 +143,7 @@ export function learningBatch(
   const blocks = [...conversations].map(([key, said]) => conversationText(db, inboxId, key, said));
   return {
     context: [
-      "Learning context, assembled by the runtime.",
+      "Learning context, assembled by the runtime. The times are the operator's own.",
       "<<<CONVERSATIONS>>>",
       withoutFences(blocks.join("\n\n")),
       "<<<END_CONVERSATIONS>>>",
@@ -166,7 +167,7 @@ function conversationText(db: Db, inboxId: string, key: string, said: readonly S
   const text = lines
     .filter((line) => line.text)
     .sort((a, b) => a.at.localeCompare(b.at))
-    .map((line) => `[${line.at.slice(0, 16)}] ${line.who}: ${line.text}`)
+    .map((line) => `[${localMinute(new Date(line.at))}] ${line.who}: ${line.text}`)
     .join("\n");
   const note = tainted ? "\n(It read untrusted content, so only the operator's own messages are shown.)" : "";
   return `### Conversation ${key}${note}\n${text}`;

@@ -10,6 +10,8 @@ import { listMcpServers } from "../../mcp/store.js";
 import { listPendingElicitations } from "../../mcp/elicitations.js";
 import { listGoals } from "../../memory/goals.js";
 import { listSkills } from "../../memory/skills.js";
+import { loadPolicy } from "../../policy/policy.js";
+import { errorMessage } from "../../util/errors.js";
 import { loadWebhooks } from "../../webhooks/config.js";
 import type { DashboardSnapshot, LocalMcpServer, PluginProblem, SnapshotRunRow, UpdateStatus } from "./types.js";
 
@@ -61,9 +63,19 @@ export function getDashboardSnapshot(
     pendingSkills: pendingSkills(config.skillsPendingDir),
     plugins,
     webhookProblems: loadWebhooks(config.webhooksConfigPath).problems,
+    policyProblem: policyProblem(config.policyPath),
     connectionProblems: brokenLinks(db),
     signInTo: signInMissing(config),
   };
+}
+
+function policyProblem(policyPath: string): string | null {
+  try {
+    loadPolicy(policyPath);
+    return null;
+  } catch (error) {
+    return errorMessage(error);
+  }
 }
 
 function pendingSkills(dir: string): number {

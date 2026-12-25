@@ -50,9 +50,12 @@ export const once = () => withRuntime((runtime) => runtime.runOnce());
 
 export const pluginList = () =>
   withRuntime((runtime) => {
-    // When it last checked is known only to the running service.
+    // When it last checked, and how that went, is known only to the running service.
     print(
-      runtime.plugins.status().map(({ lastCheckAt: _last, nextCheckAt: _next, ...plugin }) => plugin),
+      runtime.plugins.status().map(({ lastCheckAt: _last, nextCheckAt: _next, state, ...plugin }) => ({
+        ...plugin,
+        state: state === "running" ? "loads" : state,
+      })),
       true,
     );
   });

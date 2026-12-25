@@ -1,5 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { AgentMessage, BrainInput, BrainOutput, ToolCall } from "../src/agent/types.js";
@@ -116,6 +126,20 @@ describe("recall", () => {
     const asked = text(inputs[0]?.messages, "user");
     expect(asked).toContain("- ship: Ship 4.0");
     expect(asked.indexOf("- ship:")).toBeGreaterThan(asked.indexOf("<<<END_UNTRUSTED_EVENT_DATA>>>"));
+  });
+
+  it("finds the notes not yet filed that are too many to show, and repeats none", async () => {
+    const rt = start();
+    const add = (said: string) =>
+      appendBufferNote(rt.config.memoryDir, { text: said, kind: "context", source: "said" });
+    add("The spare key is with Priya");
+    for (let i = 0; i < 20; i++) add(`Remark ${i} ${"and so on ".repeat(30)}`);
+    add("The garage key is blue");
+    expect(searchNotes(rt.db, rt.config.memoryDir, "Priya", 5).hits.map((hit) => hit.path)).toEqual(["buffer.md"]);
+    await say(rt, "ui:a", "who has the key?");
+    const asked = text(inputs[0]?.messages, "user");
+    expect(asked.match(/The spare key is with Priya/g)).toHaveLength(1);
+    expect(asked.match(/The garage key is blue/g)).toHaveLength(1);
   });
 
   it("starts every run with the profile and a list of the notes", async () => {
@@ -350,6 +374,28 @@ describe("learning", () => {
     expect(learningBatch(rt.db, "default", { immediately: true })?.context).toContain("agent: Restarted nginx");
   });
 
+  it("dates what was said by the operator's day, so that tomorrow is the right one", async () => {
+    const { TZ } = process.env;
+    process.env["TZ"] = "Australia/Melbourne";
+    try {
+      const rt = start();
+      const morning = new Date("2026-12-24T22:30:00.000Z");
+      const { memoryDir } = rt.config;
+      appendBufferNote(memoryDir, { text: "Saw the dentist today", kind: "context", source: "said", now: morning });
+      expect(listBufferNotes(memoryDir)[0]?.line).toContain("] 2026-12-25 context");
+      note(rt, "notes/health.md", "# Health\nWent to the dentist");
+      utimesSync(path.join(memoryDir, "notes/health.md"), morning, morning);
+      expect(recallNotes(rt.db, memoryDir, "dentist", [])).toContain("[notes/health.md, 2026-12-25]");
+      await say(rt, "ui:a", "the check-up is tomorrow");
+      rt.db.query("UPDATE events SET created_at = ?").run(morning.toISOString());
+      const learnt = learningBatch(rt.db, "default", { immediately: true })?.context;
+      expect(learnt).toContain("[2026-12-25 09:30] operator: the check-up is tomorrow");
+    } finally {
+      if (TZ === undefined) delete process.env["TZ"];
+      else process.env["TZ"] = TZ;
+    }
+  });
+
   it("turns on by itself, stays paused, and can be switched off", async () => {
     const rt = start();
     expect(provisionRoutines(rt.db, rt.config).map((item) => item.name)).toEqual(["learn", "dream"]);
@@ -385,6 +431,8 @@ describe("learning", () => {
       return { prompt, system };
     };
     const learn = await run([testRoutine(rt.db, "learn")], "routine:learn");
+    // Else Claude Code keeps the prompt a session began with: old memory, and an edited routine's old instruction.
+    expect(learn.system).toContain('"snapshot":false');
     expect(learn.prompt).toContain("operator: I moved to Leeds");
     expect(learn.system).toContain("Learn from recent conversations");
     const { event } = insertEvent(rt.db, {
@@ -449,6 +497,116 @@ describe("notes", () => {
     expect(readMemoryFile(rt.config.memoryDir, "notes/car.md")).toContain("Skoda");
     expect(write("notes/found.md").ok).toBe(true);
     expect(write("notes/found.md").ok).toBe(true);
+  });
+
+  it("are not written over by a run that read them before they changed", async () => {
+    const files = ["notes/car.md", "notes/house.md"];
+    let step = 0;
+    const rt = start(() => {
+      step += 1;
+      const write = (file: string) => call("write_memory", { path: file, content: "# Mine\nold text and more" });
+      if (step === 1) return calls(...files.map((file) => call("read_memory", { path: file })));
+      if (step === 2) {
+        // Meanwhile another conversation corrects one, and the operator deletes the other.
+        note(rt, "notes/car.md", "# Car\nVolvo since May");
+        rmSync(path.join(rt.config.memoryDir, "notes/house.md"));
+        return calls(...files.map(write));
+      }
+      if (step === 3) return calls(call("read_memory", { path: "notes/car.md" }));
+      if (step === 4) return calls(...files.map(write), write("notes/car.md"));
+      return quiet();
+    });
+    for (const file of files) note(rt, file, "# Note\nold text");
+    await say(rt, "ui:a", "tidy up");
+    const refused = text(inputs[2]?.messages, "tool");
+    expect(refused).toContain("notes/car.md changed after you read it");
+    expect(refused).toContain("notes/house.md was deleted after you read it");
+    expect(text(inputs[3]?.messages, "tool")).toContain("Volvo since May");
+    expect(text(inputs[4]?.messages, "tool").match(/^wrote /gm)).toHaveLength(3);
+  });
+
+  it("are read before they are replaced, except the profile, which every prompt shows", async () => {
+    let step = 0;
+    const rt = start(() => {
+      step += 1;
+      const files = ["notes/car.md", "notes/profile.md", "notes/web.md", "notes/new.md"];
+      return step === 1
+        ? calls(...files.map((file) => call("write_memory", { path: file, content: "# New\nonly this" })))
+        : quiet();
+    });
+    note(rt, "notes/car.md", "# Car\nSkoda");
+    note(rt, "notes/profile.md", "# Profile\nLives in Leeds");
+    note(rt, "notes/web.md", "# Page\noutside", true);
+    await say(rt, "ui:a", "note this");
+    const results = (inputs[1]?.messages ?? []).filter((item) => item.role === "tool").map((item) => item.content);
+    expect(results[0]).toContain("notes/car.md already exists and you have not read it in this run");
+    expect(results.slice(1).every((result) => result.startsWith("wrote "))).toBe(true);
+    expect(readMemoryFile(rt.config.memoryDir, "notes/car.md")).toContain("Skoda");
+  });
+
+  it("from outside keep what was written there in another form", () => {
+    const rt = start();
+    const buffer = (said: string) =>
+      executeTool(context(rt, "hook", true), call("buffer_note", { text: said, kind: "context", source: "inferred" }));
+    const written = "# Suppliers\nAcme is in Hobart.\n\n- phone\n  - 555 0100";
+    expect(buffer("first").ok).toBe(true);
+    executeTool(context(rt, "hook", true), call("write_memory", { path: "notes/inferred.md", content: written }));
+    for (let i = 0; i < 201; i++) buffer(`fact ${i}`);
+    const kept = readMemoryFile(rt.config.memoryDir, "notes/inferred.md");
+    expect(kept).toContain(`${written}\n\n- `);
+    expect(kept).not.toContain("fact 0\n");
+    expect(kept.match(/: fact \d+$/gm)).toHaveLength(200);
+  });
+
+  it("linked from another folder stop no run", async () => {
+    const rt = start();
+    mkdirSync(path.join(rt.config.memoryDir, "notes"), { recursive: true });
+    writeFileSync(path.join(root, "elsewhere.md"), "# Profile\nLives in Leeds");
+    symlinkSync(path.join(root, "elsewhere.md"), path.join(rt.config.memoryDir, "notes/profile.md"));
+    await say(rt, "ui:a", "hello");
+    expect(inputs).toHaveLength(1);
+  });
+
+  it("are replaced once the operator approves that, and after an approved read", async () => {
+    let step = 0;
+    const read = call("read_memory", { path: "notes/car.md" });
+    const write = (content: string) => call("write_memory", { path: "notes\\car.md", content });
+    const rt = start(() => {
+      step += 1;
+      if (step === 1) return calls(read);
+      // The approved read ran before this run began.
+      return step === 2 ? calls(write("# Car\nVolvo")) : quiet();
+    });
+    note(rt, "notes/car.md", "# Car\nSkoda");
+    const approve = async () => {
+      const row = rt.db.query<{ id: string }, []>("SELECT id FROM deferred_calls WHERE status = 'pending'").get();
+      submitApproval(rt.db, row?.id ?? "", "approved");
+      await rt.runOnce();
+    };
+    writeFileSync(rt.config.policyPath, JSON.stringify({ defaults: { read_memory: "ask", write_memory: "ask" } }));
+    await say(rt, "ui:a", "I have a Volvo now");
+    await approve();
+    await approve();
+    expect(readMemoryFile(rt.config.memoryDir, "notes/car.md")).toContain("Volvo");
+  });
+
+  // Nothing is unreadable to root.
+  it.skipIf(process.getuid?.() === 0)("that cannot be read stop no run", async () => {
+    const rt = start();
+    note(rt, "notes/car.md", "# Car\nSkoda");
+    note(rt, "notes/root.md", "# Root\nSecret");
+    chmodSync(path.join(rt.config.memoryDir, "notes/root.md"), 0);
+    await say(rt, "ui:a", "the Skoda");
+    expect(text(inputs[0]?.messages, "user")).toContain("[notes/car.md");
+    expect(inputs[0]?.cacheableSystemPrefix).toContain("- notes/root.md: root. This file cannot be read.");
+  });
+
+  it("are found by words with combining marks", () => {
+    const rt = start();
+    note(rt, "notes/family.md", "# परिवार\n- मेरी बेटी अनाया है\n- कुत्ता");
+    expect(searchNotes(rt.db, rt.config.memoryDir, "बेटी", 5).hits.map((hit) => hit.text)).toEqual([
+      "- मेरी बेटी अनाया है",
+    ]);
   });
 
   it("keep one header, and a profile that fits in the prompt", () => {

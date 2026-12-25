@@ -289,11 +289,11 @@ describe("an approved command and its folder", () => {
 });
 
 describe("a custom agent's tools list", () => {
-  function task(tools: string) {
+  function task(tools: string, model = "") {
     mkdirSync(runtime.config.agentsDir, { recursive: true });
     writeFileSync(
       path.join(runtime.config.agentsDir, "reader.md"),
-      `---\nname: reader\ndescription: d\ntools: ${tools}\n---\nread only`,
+      `---\nname: reader\ndescription: d\ntools: ${tools}\n${model && `model: ${model}\n`}---\nread only`,
     );
     const { event } = insertEvent(runtime.db, {
       source: "task",
@@ -329,9 +329,24 @@ describe("a custom agent's tools list", () => {
     }, task("read_file, Grep"));
   });
 
+  it.each([
+    ["claude-haiku-5-5", "claude-haiku-5-5"],
+    ["gpt-5.5", undefined],
+    ["deepseek/deepseek-v4", undefined],
+  ])("works on the agent's model %s, or on the main one when that is not Claude's", async (named, used) => {
+    await run(
+      async function* (_use, { options }) {
+        expect(options.model).toBe(used ?? runtime.config.anthropicModel);
+        expect(options.agents?.["reader"]?.model).toBe(used ?? "inherit");
+        yield result(0);
+      },
+      task("Read", named),
+    );
+  });
+
   it("offers a delegating agent's subagents their tools but not the agent itself", async () => {
     await run(async function* (use, { options }) {
-      expect(options.tools).toBeUndefined();
+      expect(options.tools).toEqual(expect.arrayContaining(["Agent", "Write"]));
       expect((await use("Write", write())).allowed).toBe(false);
       expect((await use("Write", write(), workspace, "sub-1")).allowed).toBe(true);
       yield result(0);
@@ -485,6 +500,12 @@ describe("the standalone executable, which has no Claude Code in it", () => {
       expect(claudeCodeProblem(runtime.config, true)).toBeUndefined();
       expect(claudeCode(true)).toEqual({ pathToClaudeCodeExecutable: claude });
       expect(claudeCode(false)).toEqual({});
+      // One that is too old for the SDK's options, until it is updated in place.
+      const says = (version: string) => writeFileSync(claude, `#!/bin/sh\necho "${version} (Claude Code)"\n`);
+      says("2.1.99");
+      expect(claudeCodeProblem(runtime.config, true)).toContain(`${claude} is 2.1.99. Run \`claude update\``);
+      says("2.1.1326");
+      expect(claudeCodeProblem(runtime.config, true)).toBeUndefined();
     } finally {
       process.env["PATH"] = before;
     }

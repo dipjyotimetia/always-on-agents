@@ -370,7 +370,7 @@ describe("agentmail connector", () => {
     expect(JSON.parse(sockets[0]!.sent[0]!)).toEqual({
       type: "subscribe",
       inbox_ids: ["agent@agentmail.to"],
-      event_types: ["message.received"],
+      event_types: ["message.received", "message.bounced", "message.rejected", "message.complained"],
     });
 
     mail.push(inbound("live", "ann@example.com", "2999-01-01T00:00:01.000Z"));
@@ -381,6 +381,34 @@ describe("agentmail connector", () => {
     expect(
       runtime.db.query<{ n: number }, []>("SELECT count(*) AS n FROM events WHERE source = 'email'").get()!.n,
     ).toBe(1);
+
+    // A sent email that came back later: the operator still waits for its answer.
+    mail.push(inbound("out", "agent@agentmail.to", "2999-01-01T00:00:02.000Z", { labels: ["sent"], subject: "Quote" }));
+    const bounced = {
+      type: "event",
+      event_type: "message.bounced",
+      event_id: "e1",
+      bounce: {
+        inbox_id: "agent@agentmail.to",
+        thread_id: "thread-out",
+        message_id: "<out@mail.example.com>",
+        timestamp: "2999-01-01T00:00:03.000Z",
+        type: "Permanent",
+        sub_type: "General",
+        recipients: [{ address: "ann@example.com", status: "bounced" }],
+      },
+    };
+    for (let times = 0; times < 2; times++)
+      sockets[0]!.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(bounced) }));
+    await Bun.sleep(50);
+    expect(runtime.db.query("SELECT channel, body FROM outbox").all()).toEqual([
+      {
+        channel: "notification",
+        body: expect.stringContaining(
+          'The email "Quote" to ann@example.com did not arrive: it bounced (Permanent, General).',
+        ),
+      },
+    ]);
     stop.abort();
     await running;
   });

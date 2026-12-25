@@ -4,7 +4,7 @@ import { log } from "../../ops/log.js";
 import { enqueueOutbox } from "../../outbox/store.js";
 import { errorMessage } from "../../util/errors.js";
 import { forget, forgetUnder, keep, keptUnder, readKept } from "../kept.js";
-import { definitelyRefused, DiscordHttpError, type DiscordClient } from "./client.js";
+import { definitelyRefused, DiscordHttpError, REQUEST_MS, type DiscordClient } from "./client.js";
 import { byAge, commandIn, idAt, type DiscordMessage } from "./message.js";
 
 /**
@@ -21,7 +21,6 @@ const MAX_AGE_MS = 24 * 60 * 60_000;
 /** Pages of 100 messages read in one channel, the newest first. */
 const MAX_PAGES = 2;
 const TRIES = 4;
-export const REQUEST_MS = 15_000;
 /** The longest wait Discord may ask for before a channel is left for later: new messages wait too. */
 const LONGEST_WAIT_MS = 10_000;
 /** When channels that could not be read are tried again. */

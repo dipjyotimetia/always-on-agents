@@ -3,7 +3,7 @@ import { hourlyLimitReached, underBackgroundBudget } from "../core/budgets.js";
 import type { Db } from "../core/db.js";
 import { countByStatus } from "../inbox/store.js";
 import { isStopped } from "../core/stop.js";
-import { inboxAccount, microsToUsd, walletTotals } from "../wallet/ledger.js";
+import { holdMicros, inboxAccount, microsToUsd, walletTotals } from "../wallet/ledger.js";
 import type { RuntimeGauges } from "./telemetry/metrics.js";
 
 export type BacklogMetrics = {
@@ -33,6 +33,8 @@ export type BacklogMetrics = {
   walletOpen: boolean;
   walletAvailableUsd: number;
   walletHeldUsd: number;
+  /** What a run reserves from the wallet before it starts; with less than this left, none does. */
+  walletPerRunUsd: number;
   /** Tool calls in the last 24 hours that stood out as suspicious (src/ops/tool-log.ts). */
   suspiciousCalls: number;
 };
@@ -80,6 +82,7 @@ export function getBacklogMetrics(db: Db, config: Config, inboxId = "default"): 
     walletOpen: wallet.open,
     walletAvailableUsd: microsToUsd(wallet.availableMicros),
     walletHeldUsd: microsToUsd(wallet.heldMicros),
+    walletPerRunUsd: microsToUsd(holdMicros(config)),
     // Planted text on its own is common in mail and pages, so it does not count here.
     // Spelled as flags <> '' so SQLite can use the partial index tool_calls_flagged.
     suspiciousCalls:

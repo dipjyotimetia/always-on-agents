@@ -2,11 +2,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { messageSchema, type DiscordMessage } from "./message.js";
 import { neverConnected } from "../../util/failures.js";
-import { expectShape, numberField, parseJson, recordOrEmpty, tryParseJson } from "../../util/json.js";
+import { expectShape, numberField, parseJson, recordOrEmpty, stringField, tryParseJson } from "../../util/json.js";
 
 const API = "https://discord.com/api/v10";
 /** Discord refuses a message over 2,000 characters. */
 export const MESSAGE_LENGTH = 1990;
+/** How long a request may take that nobody else sets a limit for. */
+export const REQUEST_MS = 15_000;
 /** The longest pause Discord may ask for before a message is given up, and how often it may ask. */
 const LONGEST_PAUSE_MS = 10_000;
 const MAX_PAUSES = 5;
@@ -62,6 +64,7 @@ export class DiscordClient {
     return text ? parseJson(text) : undefined;
   }
 
+  /** Post one message; gives back its id. */
   async send(
     channelId: string,
     content: string,
@@ -71,7 +74,7 @@ export class DiscordClient {
     patient = false,
     /** The same for every try of one message, so that Discord posts it once: at most 25 characters. */
     nonce?: string,
-  ): Promise<void> {
+  ): Promise<string> {
     const body = {
       content: content.slice(0, MESSAGE_LENGTH),
       allowed_mentions: { parse: [] },
@@ -85,8 +88,8 @@ export class DiscordClient {
     let doubts = 0;
     for (let pauses = 0; ; pauses++) {
       try {
-        await this.call("POST", `/channels/${channelId}/messages`, body, signal);
-        return;
+        const posted = await this.call("POST", `/channels/${channelId}/messages`, body, signal);
+        return stringField(recordOrEmpty(posted), "id") ?? "";
       } catch (error) {
         const unsure = nonce !== undefined && inDoubt(error);
         if (unsure) doubt ??= error;
@@ -100,6 +103,27 @@ export class DiscordClient {
         await delay(pauseMs, undefined, signal ? { signal } : {}).catch(() => {
           throw failure;
         });
+      }
+    }
+  }
+
+  /** Change a message the bot has posted, unless it is no longer wanted by the time Discord takes it. */
+  async edit(
+    channelId: string,
+    messageId: string,
+    body: Record<string, unknown>,
+    signal: AbortSignal,
+    wanted: () => boolean = () => true,
+  ): Promise<void> {
+    for (let pauses = 0; wanted(); pauses++) {
+      try {
+        await this.call("PATCH", `/channels/${channelId}/messages/${messageId}`, body, signal);
+        return;
+      } catch (error) {
+        // Several at once are more than a channel takes.
+        const pauseMs = error instanceof DiscordHttpError ? (error.retryAfter ?? Infinity) * 1000 : Infinity;
+        if (pauses >= MAX_PAUSES || pauseMs > LONGEST_PAUSE_MS) throw error;
+        await delay(pauseMs, undefined, { signal });
       }
     }
   }

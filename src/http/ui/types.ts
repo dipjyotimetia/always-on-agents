@@ -800,6 +800,8 @@ export type BacklogMetrics = {
   walletOpen: boolean;
   walletAvailableUsd: number;
   walletHeldUsd: number;
+  /** What a run reserves from the wallet before it starts; with less than this left, none does. */
+  walletPerRunUsd: number;
   /** Tool calls in the last 24 hours that stood out as suspicious. */
   suspiciousCalls: number;
 };
@@ -836,6 +838,8 @@ export type DashboardSnapshot = {
   pendingSkills: number;
   plugins: PluginProblem[];
   webhookProblems: string[];
+  /** Why policy.json cannot be loaded; the rules from before still hold. */
+  policyProblem: string | null;
   /** Chat adapters and connectors that are refused, or gone for longer than reconnecting takes. */
   connectionProblems: ConnectionStatus[];
   /** The main provider, when the agent cannot work until the operator signs in to it. */

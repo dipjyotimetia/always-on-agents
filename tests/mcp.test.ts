@@ -285,6 +285,16 @@ describe("MCP servers", () => {
       guard: (work) => work(),
     });
     const pending = await waitForPendingElicitation();
+    // The form is only in the control UI, so whoever is on Discord hears of it.
+    expect(
+      runtime.db.query("SELECT channel, body, json_extract(meta, '$.sessionKey') AS session FROM outbox").all(),
+    ).toEqual([
+      {
+        channel: "notification",
+        body: expect.stringContaining("MCP server demo asks you something"),
+        session: "session",
+      },
+    ]);
     const base = await dashboard();
     const submitted = await post(base, "/api/mcp/elicitations", {
       id: pending.id,

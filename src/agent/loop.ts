@@ -1,13 +1,10 @@
-import { randomUUID } from "node:crypto";
-import { writeFileSync, mkdirSync } from "node:fs";
-import path from "node:path";
 import type { Config } from "../core/config.js";
-import { type Db, isSessionTainted, markSessionTainted, nowIso } from "../core/db.js";
+import { type Db, isSessionTainted, markSessionTainted } from "../core/db.js";
 import { abortable } from "../util/abort.js";
 import { type InboxEvent, findTaskEvent } from "../inbox/store.js";
 import { pendingNotes } from "../memory/buffer.js";
 import { activeGoals } from "../memory/goals.js";
-import { type Meaning, memoryPrefix } from "../memory/notes.js";
+import { type Meaning, memoryPrefix, shownWhole } from "../memory/notes.js";
 import { denialReason, getDeferredCall } from "../permissions/defer.js";
 import { executeApprovedCall } from "../permissions/execute-approved.js";
 import { currentTime, eventsPrompt, pausedNote, recalledFor, runtimeNotes, spokenIn } from "./injection.js";
@@ -60,6 +57,7 @@ import {
   logRun,
   noUsage,
   outOfTime,
+  persistTranscriptFile,
   type RunAgentOptions,
   type RunResult,
   type RunUsage,
@@ -182,7 +180,8 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
   const agents = services.agents ?? new Map<string, AgentDefinition>();
   const brainFor: BrainResolver = services.brainFor ?? (() => brain);
 
-  const approval = await settleApproval(opts, signal, guard);
+  const memoryRead = shownWhole(opts.config.memoryDir);
+  const approval = await settleApproval(opts, signal, guard, memoryRead);
   const { task, taskPayload, agent } = identifyRun(opts, routine, agents);
   if (agent) opts.liveRun?.agent(agent.name);
   if (agent) opts.onAgent?.(agent.name);
@@ -235,6 +234,7 @@ async function prepareRun(opts: RunAgentOptions, routine: RoutineContext | undef
     browser: services.browser,
     ...(services.secrets ? { secrets: services.secrets } : {}),
     meanings: services.meanings,
+    memoryRead,
     agents,
     brainFor,
     depth: 0,
@@ -295,6 +295,7 @@ async function settleApproval(
   opts: RunAgentOptions,
   signal: AbortSignal,
   guard: PreparedRun["guard"],
+  memoryRead: Map<string, string>,
 ): Promise<ApprovalState | undefined> {
   const { db, config, inboxId, sessionKey } = opts;
   const event = opts.events.find((item) => item.source === "approval");
@@ -314,6 +315,7 @@ async function settleApproval(
       signal,
       guard,
       config,
+      memoryRead,
       ...callServices(opts.services ?? {}),
     });
     const { result, ok, context } = execution;
@@ -766,35 +768,6 @@ function seenLinks(
   if (approval?.ok && typeof tool === "string" && WEB_RESULT_TOOLS.has(tool) && typeof output === "string")
     links.add(output);
   return links;
-}
-
-function persistTranscriptFile(
-  config: Config,
-  sessionKey: string,
-  events: InboxEvent[],
-  transcript: AgentMessage[],
-  outcome: RunOutcome,
-): void {
-  mkdirSync(config.transcriptsDir, { recursive: true });
-  const file = path.join(
-    config.transcriptsDir,
-    `${sessionKey.replaceAll(/[^a-zA-Z0-9._-]/g, "_").slice(0, 80)}-${Date.now()}-${randomUUID()}.json`,
-  );
-  writeFileSync(
-    file,
-    JSON.stringify(
-      {
-        sessionKey,
-        eventIds: events.map((e) => e.id),
-        outcome,
-        transcript,
-        at: nowIso(),
-      },
-      null,
-      2,
-    ),
-    "utf8",
-  );
 }
 
 function safeJson(raw: string): unknown {

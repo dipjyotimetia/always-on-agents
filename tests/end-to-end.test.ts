@@ -19,6 +19,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { freePort } from "../scripts/lib/free-port.js";
 import { recordOrEmpty, stringField } from "../src/util/json.js";
+import { startOauthMcp } from "./helpers/oauth-mcp.js";
+import { startFakeAgentMail } from "./helpers/fake-agentmail.js";
 import { type ScriptedModel, startScriptedModel } from "./helpers/scripted-model.js";
 
 const CLI = path.resolve(import.meta.dir, "..", "src/cli.ts");
@@ -337,5 +339,138 @@ describe("the installed agent", () => {
     await serve();
     await signIn(); // A restore signs everyone out.
     expect((await rows("sessions")).map((row) => row["sessionKey"])).toContain("ui:keep");
+  }, 90_000);
+
+  it("signs in to an MCP server, and keeps the sign-in through expired tokens and an outage", async () => {
+    const shelf = startOauthMcp();
+    try {
+      const settings = { name: "shelf", url: shelf.url, authType: "oauth" };
+      const { server } = await api("mcp/servers", settings);
+      const id = stringField(recordOrEmpty(server), "id") ?? "";
+      const connect = async () => {
+        const { url } = await api("mcp/oauth/start", { id });
+        return await (await fetch(String(url))).text();
+      };
+      let asked = 0;
+      const count = async () => {
+        // One request that calls the tool, and one with its result.
+        const before = model.requests.length;
+        await send(`ui:books-${++asked}`, "CALL mcp_shelf__count_books {}\nSAY Counted.");
+        return await until("answer", () => model.requests.length >= before + 2 && model.toolResults().join());
+      };
+      const problem = async () => recordOrEmpty(recordOrEmpty(await api("dashboard"))["mcp"])["servers"];
+
+      expect(await connect()).toContain("Connected shelf");
+      expect(await count()).toContain("There are 41 books.");
+
+      shelf.end();
+      expect(await count()).toContain("There are 41 books.");
+      expect(shelf.grants).toEqual(["authorization_code", "refresh_token"]);
+
+      shelf.end();
+      shelf.down = 502;
+      expect(await count()).toContain("not available");
+      expect(JSON.stringify(await problem())).toContain("asked again with the next run");
+      shelf.down = undefined;
+      expect(await count()).toContain("There are 41 books.");
+
+      shelf.end({ refresh: true });
+      expect(await count()).toContain("not available");
+      expect(JSON.stringify(await problem())).toContain("Connect this server from the control UI");
+      expect(await connect()).toContain("Connected shelf");
+      expect(await count()).toContain("There are 41 books.");
+    } finally {
+      await shelf.stop();
+    }
+  }, 90_000);
+});
+
+describe("memory", () => {
+  it("carries a fact to another conversation over a crash and an edit by the operator", async () => {
+    const note = (said: string) =>
+      JSON.stringify({ path: "notes/health.md", content: `# Health\nDoctors.\n\n- ${said}\n` });
+    await send("home", `CALL write_memory ${note("Dentist: Dr Singh")}\nSAY Noted.`);
+    const file = "memory/file?path=notes/health.md";
+    const saved = await until("note", () => api(file).catch(() => undefined));
+    service?.kill("SIGKILL");
+    await service?.exited;
+    await serve();
+    await api("memory/file", {
+      path: "notes/health.md",
+      version: saved["version"],
+      content: String(saved["content"]).replace("Singh", "Rao"),
+    });
+    // The other conversation is given the corrected fact, and may not replace a note it has not read.
+    await send("work", `CALL write_memory ${note("Dentist: Dr Singh")}\nSAY The dentist question is done.`);
+    // The first conversation may be given its message again after the crash, so look at the second one's requests.
+    const refused = await until("answer", () =>
+      model.requests
+        .map((request) => JSON.stringify(request))
+        .find((request) => request.includes("The dentist question is done.") && request.includes("not written: ")),
+    );
+    expect(refused).toContain("Read it first");
+    expect(refused).toContain("- Dentist: Dr Rao");
+    expect((await api(file))["content"]).toContain("Dr Rao");
+  }, 120_000);
+});
+
+describe("the installed agent with an email inbox", () => {
+  it("answers an email once it is approved, and says when the answer came back", async () => {
+    const inbox = "agent@agentmail.test";
+    const mailbox = startFakeAgentMail(inbox, "mail-key");
+    try {
+      const settings = [
+        `AGENTMAIL_INBOX_ID=${inbox}`,
+        `AGENTMAIL_BASE_URL=${mailbox.url}`,
+        `AGENTMAIL_WEBSOCKET_URL=${mailbox.url.replace("http", "ws")}`,
+        "AGENTMAIL_API_KEY",
+      ];
+      await nightporter(["config", "set", "--stdin", ...settings], "mail-key\n");
+      service?.kill("SIGTERM");
+      await service?.exited;
+      await serve();
+      await until("websocket", () => mailbox.listening);
+
+      const reply = {
+        action: "send_external",
+        args: {
+          to: ["ann@example.com"],
+          subject: "Re: Quote",
+          body: "It is 40 EUR.",
+          inReplyTo: "<q1@mail.example.com>",
+        },
+        reason: "Ann asked for the price",
+      };
+      mailbox.receive({
+        id: "q1",
+        from: "Ann <ann@example.com>",
+        subject: "Quote",
+        text: `CALL request_approval ${JSON.stringify(reply)}`,
+      });
+      const waiting = await pendingApproval("email:thread-q1");
+      expect(mailbox.sent).toEqual([]);
+      await api(`approvals/${String(waiting["id"])}`, { decision: "approved" });
+      const [answer] = await until("sent email", () => (mailbox.sent.length > 0 ? mailbox.sent : false));
+      expect(answer).toMatchObject({
+        path: `/v0/inboxes/${inbox}/messages/<q1@mail.example.com>/reply`,
+        body: { to: ["ann@example.com"], text: "It is 40 EUR." },
+      });
+
+      mailbox.report("message.bounced", {
+        bounce: {
+          inbox_id: inbox,
+          thread_id: "thread-q1",
+          message_id: answer?.messageId,
+          timestamp: new Date().toISOString(),
+          type: "Permanent",
+          sub_type: "General",
+          recipients: [{ address: "ann@example.com", status: "bounced" }],
+        },
+      });
+      await until("word of the bounce", () => delivered("to ann@example.com did not arrive: it bounced").length > 0);
+      expect(mailbox.sent).toHaveLength(1);
+    } finally {
+      await mailbox.stop();
+    }
   }, 90_000);
 });
