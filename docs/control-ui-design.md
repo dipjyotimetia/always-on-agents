@@ -2,6 +2,8 @@
 
 Status: built. Sections 1 to 3 give the decisions and their reasons, sections 4 to 12 describe the UI as it is, and sections 14 to 17 the rules for its look and behaviour. Where a later section differs from an earlier one, the later one wins. It replaced one page of HTML, CSS and JS embedded in a string.
 
+The rules every change has to meet, as a checklist, are in the [`control-ui` skill](../.claude/skills/control-ui/SKILL.md), which coding agents load by themselves.
+
 ## 1. Decision: React + Vite SPA, not Next.js
 
 The control UI is a private operator console for one person, served by the
