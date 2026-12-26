@@ -61,10 +61,7 @@ function EvalForm({ sessionKey, onClose }: { sessionKey: string; onClose(): void
       }}
     >
       <h2 id="eval-title">Save as eval</h2>
-      <p className="muted">
-        Turns this conversation into a draft test, so you can check that the same mistake does not come back. Nothing is
-        sent or saved.
-      </p>
+      <p className="muted">Writes a test from this conversation, to check that the same mistake does not come back.</p>
       <Field label="What went wrong?">
         <textarea
           rows={3}

@@ -34,10 +34,9 @@ function Brand({ name }: { name: string }) {
   return (
     <div className="brand">
       <span className="mark" aria-hidden="true" />
-      <span className="brand-text">
-        <b title={name}>{name}</b>
-        <small>control</small>
-      </span>
+      <b className="brand-text" title={name}>
+        {name}
+      </b>
     </div>
   );
 }
@@ -48,24 +47,13 @@ function Identity() {
     <div className="identity">
       {operator.via === "tailscale" ? (
         <p>
-          Signed in with Tailscale
-          <br />
-          <b className="wrap">{operator.login}</b>
-          {operator.node ? (
-            <>
-              <br />
-              <span className="muted">on {operator.node}</span>
-            </>
-          ) : null}
+          Signed in with Tailscale as <b className="wrap">{operator.login}</b>
         </p>
       ) : (
-        <p>Signed in with {operator.via === "password" ? "a password" : "the operator secret"}</p>
-      )}
-      {operator.via !== "tailscale" ? (
         <Button variant="ghost" size="small" className="sign-out" icon={<IconSignOut />} onClick={signOut}>
           Sign out
         </Button>
-      ) : null}
+      )}
     </div>
   );
 }
@@ -106,14 +94,12 @@ function NavLink({
   );
 }
 
-/** What runs, and whether there is something newer. */
-function Version({ onNavigate }: { onNavigate?: () => void }) {
-  const data = useDashboard().data;
-  if (!data) return null;
+/** Only while there is something newer. */
+function UpdateLink({ onNavigate }: { onNavigate?: () => void }) {
+  if (!useDashboard().data?.update) return null;
   return (
     <a className="version" href={formatRoute({ view: "system", param: "updates" })} onClick={onNavigate}>
-      <span className="mono">v{data.version}</span>
-      {data.update ? <span className="version-new">Update available</span> : null}
+      Update available
     </a>
   );
 }
@@ -133,8 +119,7 @@ function Sidebar({ view, waiting, name }: { view: ViewId; waiting: Waiting; name
       <Brand name={name} />
       <nav ref={nav} className="nav" aria-label="Views">
         {VIEW_GROUPS.map((group) => (
-          <div key={group} className="nav-group">
-            <p className="nav-group-label">{group}</p>
+          <div key={group} role="group" aria-label={group} className="nav-group">
             {VIEWS.filter((meta) => meta.group === group).map((meta) => (
               <NavLink key={meta.id} id={meta.id} current={view} badge={waiting[meta.id] ?? 0} />
             ))}
@@ -142,7 +127,7 @@ function Sidebar({ view, waiting, name }: { view: ViewId; waiting: Waiting; name
         ))}
       </nav>
       <Identity />
-      <Version />
+      <UpdateLink />
     </aside>
   );
 }
@@ -179,8 +164,6 @@ function TopBar({ view, onHelp, onJump }: { view: ViewId; onHelp(): void; onJump
     success: (result) => (result.stopped ? "Agent paused" : "Agent resumed"),
     invalidates: [],
   });
-  const streamLabel = status === "live" ? "Live feed" : status === "offline" ? "Offline" : "Connecting";
-  const streamTone = status === "live" ? "ok" : status === "offline" ? "bad" : "neutral";
   return (
     <header className="topbar">
       <div className="topbar-title">
@@ -188,22 +171,15 @@ function TopBar({ view, onHelp, onJump }: { view: ViewId; onHelp(): void; onJump
           <span className="title-full">{meta.label}</span>
           <span className="title-short">{meta.short}</span>
         </h1>
-        <p className="muted">{meta.description}</p>
       </div>
       <div className="topbar-actions">
-        <span className={`pill pill-${streamTone} pill-stream`} title="Live feed connection">
-          <span className="pill-text">{streamLabel}</span>
-        </span>
-        {/* Says nothing while the page cannot know. */}
-        {stopped || (status !== "offline" && dashboard.data) ? (
-          <span
-            className={`pill pill-state ${stopped ? "pill-warn" : running ? "pill-ok pill-pulse" : "pill-neutral"}`}
-          >
-            {stopped ? "Paused" : running ? `${running} running` : "Idle"}
-          </span>
+        {/* Says nothing while the page cannot know, and nothing the screen says itself. */}
+        {running > 0 && status !== "offline" && !["live", "overview"].includes(view) ? (
+          <a className="btn btn-ghost" href={formatRoute({ view: "live", param: null })}>
+            {running} running
+          </a>
         ) : null}
         <Button
-          variant={stopped ? "primary" : "default"}
           className="pause-btn"
           icon={stopped ? <IconPlay /> : <IconPause />}
           disabled={toggle.isPending}
@@ -213,7 +189,6 @@ function TopBar({ view, onHelp, onJump }: { view: ViewId; onHelp(): void; onJump
                 title: "Pause the agent?",
                 body: "Running work is interrupted and retried after you resume.",
                 confirm: "Pause agent",
-                tone: "warn",
               });
               if (!ok) return;
             }
@@ -304,8 +279,7 @@ function MobileNav({ view, waiting }: { view: ViewId; waiting: Waiting }) {
             const items = VIEWS.filter((meta) => meta.group === group && !MOBILE_TABS.includes(meta.id));
             if (items.length === 0) return null;
             return (
-              <div key={group} className="nav-group">
-                <p className="nav-group-label">{group}</p>
+              <div key={group} role="group" aria-label={group} className="nav-group">
                 {items.map((meta) => (
                   <NavLink key={meta.id} id={meta.id} current={view} badge={waiting[meta.id] ?? 0} onNavigate={close} />
                 ))}
@@ -313,7 +287,7 @@ function MobileNav({ view, waiting }: { view: ViewId; waiting: Waiting }) {
             );
           })}
           <Identity />
-          <Version onNavigate={close} />
+          <UpdateLink onNavigate={close} />
           <Button className="sheet-close" onClick={close}>
             Close
           </Button>
@@ -500,7 +474,6 @@ export function Shell({
         plugins: data.plugins.length,
         webhooks: data.webhookProblems.length,
         models: data.signInTo ? 1 : 0,
-        system: data.update ? 1 : 0,
       }
     : {};
   const stream = streamNotice(status, dashboard.dataUpdatedAt);
@@ -515,7 +488,7 @@ export function Shell({
   }, [settled]);
 
   useEffect(() => {
-    document.title = `${pending ? `(${pending}) ` : ""}${viewMeta(route.view).label} · ${name}`;
+    document.title = `${pending ? `(${pending}) ` : ""}${viewMeta(route.view).label}, ${name}`;
   }, [pending, name, route.view]);
 
   useForgetAnswered();
@@ -546,7 +519,7 @@ export function Shell({
       <Sidebar view={route.view} waiting={waiting} name={name} />
       <div className="workspace">
         <TopBar view={route.view} onHelp={openHelp} onJump={openJump} />
-        <NoticeList label="Status" items={notices} />
+        <NoticeList items={notices} />
         <p className="sr-only" role="status">
           {[
             ...notices.map((notice) => notice.title),

@@ -33,6 +33,7 @@ import {
   cronWords,
   dur,
   eventStatus,
+  outcomeWord,
   prettyJson,
   schedule,
   tokens,
@@ -50,8 +51,8 @@ import {
   visibleFeed,
   type LiveState,
 } from "../ui/src/lib/live-reducer.js";
-import { formatRoute, parseHash, sessionHref, VIEWS, type Route } from "../ui/src/lib/route.js";
-import { providerState, wayLabel } from "../ui/src/lib/models.js";
+import { formatRoute, parseHash, sessionHref, VIEWS, withQuery, type Route } from "../ui/src/lib/route.js";
+import { needsSignIn, wayLabel } from "../ui/src/lib/models.js";
 import { createSseParser, parseSseFrame } from "../ui/src/lib/sse.js";
 import { clearDrafts, readDraft, writeDraft } from "../ui/src/lib/drafts.js";
 import { createLiveStore } from "../ui/src/lib/live-store.js";
@@ -245,6 +246,28 @@ describe("hash routes", () => {
     expect(sessionHref("x#1")).toBe("#/sessions/x%231");
   });
 
+  it("keeps tabs, filters and searches in the address", () => {
+    const route: Route = { view: "live", param: null, query: { show: "errors", q: "a&b=c #1 ü" } };
+    expect(parseHash(formatRoute(route))).toEqual(route);
+    expect(formatRoute({ view: "logs", param: "outbox", query: { q: "mail" } })).toBe("#/logs/outbox?q=mail");
+    // A "?" that belongs to a parameter is escaped, so it never starts a query.
+    expect(parseHash(formatRoute({ view: "sessions", param: "a?b=c", query: { tab: "runs" } }))).toEqual({
+      view: "sessions",
+      param: "a?b=c",
+      query: { tab: "runs" },
+    });
+    expect(parseHash("#/live?")).toEqual({ view: "live", param: null });
+  });
+
+  it("changes one part of the address, and leaves out what is empty", () => {
+    const live: Route = { view: "live", param: null };
+    const filtered = withQuery(live, "show", "errors");
+    expect(filtered).toEqual({ ...live, query: { show: "errors" } });
+    expect(live).toEqual({ view: "live", param: null });
+    expect(withQuery(filtered, "q", "x").query).toEqual({ show: "errors", q: "x" });
+    expect(withQuery(filtered, "show", "")).toEqual(live);
+  });
+
   it("sends unknown views to the overview and survives bad escapes", () => {
     expect(parseHash("")).toEqual({ view: "overview", param: null });
     expect(parseHash("#/nope/x")).toEqual({ view: "overview", param: null });
@@ -260,6 +283,19 @@ describe("hash routes", () => {
 });
 
 describe("formatters", () => {
+  it("say how a run ended without words from the code", () => {
+    expect(["done", "silence", "deferred", "executed_approval", "failed_approval", "error"].map(outcomeWord)).toEqual([
+      "done",
+      "nothing to report",
+      "asked for approval",
+      "did the approved action",
+      "approved action failed",
+      "failed",
+    ]);
+    // An outcome this page does not know yet is shown rather than hidden.
+    expect(outcomeWord("held_back")).toBe("held back");
+  });
+
   const now = Date.parse("2026-12-20T12:00:00.000Z");
   it("formats times, money, tokens and sizes", () => {
     expect(ago("2026-12-20T11:59:58.000Z", now)).toBe("just now");
@@ -300,10 +336,10 @@ describe("formatters", () => {
     expect(prettyJson('{"a":1}')).toBe('{\n  "a": 1\n}');
     expect(prettyJson("plain text")).toBe("plain text");
     expect(prettyJson({ b: [1] })).toBe('{\n  "b": [\n    1\n  ]\n}');
-    expect(tone("approved")).toBe("ok");
-    expect(tone("pending")).toBe("warn");
-    expect(tone("declined")).toBe("bad");
-    expect(tone("whatever")).toBe("neutral");
+    expect(tone("dead")).toBe("bad");
+    expect(tone("uncertain")).toBe("warn");
+    // Normal states, and what the operator decided, need no badge.
+    for (const word of ["approved", "pending", "declined", "paused", "whatever"]) expect(tone(word)).toBe("neutral");
   });
 });
 
@@ -345,7 +381,7 @@ describe("transcript", () => {
     expect(items.map((item) => item.kind)).toEqual(["compacted", "user", "assistant", "tool", "assistant", "user"]);
     expect(items[1]).toMatchObject({ who: "you", text: "hi" });
     expect(items[3]).toMatchObject({ name: "read_memory", result: "# index" });
-    expect(items[4]).toMatchObject({ who: "agent · notified", text: "All good." });
+    expect(items[4]).toMatchObject({ kind: "assistant", text: "All good." });
     expect(items[5]).toMatchObject({ who: "event" });
     const sent = {
       role: "user",
@@ -690,10 +726,11 @@ describe("notices", () => {
       signIn,
     };
     const on = { ...signIn, signedIn: true };
-    expect(providerState(row).label).toBe("not set up");
-    expect(providerState({ ...row, access: "sign-in", inUse: true })).toEqual({ label: "sign in needed", tone: "bad" });
-    expect(providerState({ ...row, access: "sign-in", signIn: on }).label).toBe("signed in");
-    expect(providerState({ ...row, access: "api-key" }).label).toBe("ready");
+    expect(needsSignIn({ ...row, access: "sign-in", inUse: true })).toBe(true);
+    // Not a problem for a provider that is not in use, is signed in to, or has a key.
+    expect(needsSignIn({ ...row, access: "sign-in" })).toBe(false);
+    expect(needsSignIn({ ...row, access: "sign-in", inUse: true, signIn: on })).toBe(false);
+    expect(needsSignIn({ ...row, access: "api-key", inUse: true })).toBe(false);
     expect(wayLabel({ access: "sign-in", engine: "native" })).toBe("Your sign-in");
     expect(wayLabel({ access: "plan", engine: "claude-agent-sdk" })).toBe(
       "Claude subscription, with the Claude Agent SDK",

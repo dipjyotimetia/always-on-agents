@@ -86,10 +86,10 @@ export const FLAG_WORDS: Record<SuspicionFlag, string> = {
 };
 
 export const OUTCOMES: Record<ToolCallOutcome, { label: string; tone: Tone }> = {
-  ok: { label: "ran", tone: "ok" },
+  ok: { label: "ran", tone: "neutral" },
   failed: { label: "failed", tone: "bad" },
   denied: { label: "refused", tone: "warn" },
-  waiting: { label: "asked you", tone: "warn" },
+  waiting: { label: "asked you", tone: "neutral" },
   stopped: { label: "cut off", tone: "neutral" },
 };
 

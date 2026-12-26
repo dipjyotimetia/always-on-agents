@@ -2,41 +2,33 @@
  * Design tokens. Every colour is light-dark(light, dark): the system decides,
  * and data-theme on <html> overrides it.
  *
- * The page is neutral glass over one soft light (base.css). Two kinds of surface:
- *   panel   translucent, never blurred. There can be dozens on a page.
- *   glass   translucent and blurred, only for the few bars and overlays that
- *           content moves under: the top bar, tab bar, dialogs and toasts.
+ * Flat colour: no gradient, no lit edge, no border around a panel. Two kinds of surface:
+ *   panel   opaque, a step from the page, which is all that sets it apart.
+ *   glass   translucent and blurred, only for the few overlays that content
+ *           moves under: the tab bar, dialogs and toasts.
  *
  * Colour is information. Surfaces, text and buttons are neutral; --accent marks
- * what is live or measured, and the tones say what needs a look.
+ * what is measured, and the tones say what needs a look.
  */
 
 :root {
   color-scheme: light dark;
 
   --bg: light-dark(#eceeee, #0b0c0e);
-  --light-1: light-dark(rgb(255 255 255 / 0.95), rgb(150 168 192 / 0.27));
-  --light-2: light-dark(rgb(208 211 211 / 0.6), rgb(130 146 170 / 0.16));
 
-  /* Behind text that scrolls under a sticky header, and where glass is off. */
+  /* Where glass is off. */
   --solid: light-dark(#fafbfb, #1a1d20);
-  --panel: light-dark(rgb(255 255 255 / 0.68), rgb(255 255 255 / 0.045));
-  --panel-2: light-dark(rgb(255 255 255 / 0.9), rgb(255 255 255 / 0.09));
+  --panel: light-dark(#ffffff, #17191c);
+  --panel-2: light-dark(#ffffff, #2a2d30);
   --inset: light-dark(rgb(18 24 30 / 0.04), rgb(255 255 255 / 0.05));
   --button: light-dark(rgb(18 24 30 / 0.06), rgb(255 255 255 / 0.09));
-  --button-edge: light-dark(transparent, rgb(255 255 255 / 0.06));
   --hover: light-dark(rgb(18 24 30 / 0.05), rgb(255 255 255 / 0.06));
   --selected: light-dark(rgb(18 24 30 / 0.08), rgb(255 255 255 / 0.085));
   --glass: light-dark(rgb(250 251 251 / 0.82), rgb(28 31 35 / 0.78));
-  /* Under the title, once the page scrolls. */
-  --veil: color-mix(in srgb, var(--bg) 72%, transparent);
   --blur: blur(28px) saturate(1.5);
 
   --line: light-dark(rgb(18 24 30 / 0.08), rgb(255 255 255 / 0.075));
   --line-2: light-dark(rgb(18 24 30 / 0.16), rgb(255 255 255 / 0.15));
-  /* The lit upper edge of a pane, and the light that falls just below it. */
-  --shine: light-dark(rgb(255 255 255 / 1), rgb(255 255 255 / 0.12));
-  --sheen: linear-gradient(light-dark(rgb(255 255 255 / 0.5), rgb(255 255 255 / 0.03)), transparent 160px);
 
   --ink: light-dark(#15181a, #f3f4f5);
   --soft: light-dark(#3c4246, #c6cace);
@@ -45,7 +37,7 @@
   --primary: light-dark(#16191b, #f3f4f5);
   --primary-ink: light-dark(#ffffff, #101214);
   --accent: light-dark(#4a6510, #d3ee8a);
-  /* Bars and dots, which need less contrast than text. */
+  /* Bars, which need less contrast than text. */
   --accent-fill: light-dark(#6f931c, #cbe783);
   --ok: light-dark(#176038, #93d8b0);
   --warn: light-dark(#7d4a00, #f5c67d);
@@ -53,13 +45,10 @@
   --info: light-dark(#2653aa, #a5c4f7);
 
   --backdrop: light-dark(rgb(24 28 32 / 0.28), rgb(0 0 0 / 0.55));
+  /* Only what lies over the page has a shadow. */
   --shadow-overlay:
-    inset 0 1px 0 var(--shine), 0 32px 80px -12px light-dark(rgb(18 24 30 / 0.28), rgb(0 0 0 / 0.7)),
+    0 32px 80px -12px light-dark(rgb(18 24 30 / 0.28), rgb(0 0 0 / 0.7)),
     0 4px 12px light-dark(rgb(18 24 30 / 0.08), rgb(0 0 0 / 0.3));
-  --shadow-glass: inset 0 1px 0 var(--shine), 0 12px 32px -8px light-dark(rgb(18 24 30 / 0.14), rgb(0 0 0 / 0.45));
-  --shadow-panel:
-    inset 0 1px 0 var(--shine), 0 1px 2px light-dark(rgb(18 24 30 / 0.04), rgb(0 0 0 / 0.2)),
-    0 16px 32px -20px light-dark(rgb(18 24 30 / 0.16), rgb(0 0 0 / 0.5));
 
   --sans: "Geist Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --mono: "Geist Mono Variable", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
@@ -101,14 +90,8 @@
 /* Glass is a look, not information: anyone who asks for less of it gets plain surfaces. */
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   :root {
-    --light-1: transparent;
-    --light-2: transparent;
-    --sheen: none;
-    --panel: var(--solid);
-    --panel-2: light-dark(#ffffff, #2a2d31);
     --inset: light-dark(#eef0f0, #212428);
     --glass: var(--solid);
-    --veil: var(--bg);
     --blur: none;
   }
 }
@@ -125,6 +108,5 @@
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   :root {
     --glass: var(--solid);
-    --veil: var(--bg);
   }
 }

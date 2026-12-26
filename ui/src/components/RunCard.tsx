@@ -1,53 +1,80 @@
 import { memo } from "react";
-import type { ActiveRun } from "../../../src/http/ui/types.js";
+import type { ActiveRun, SnapshotRunRow } from "../../../src/http/ui/types.js";
 import { Ago } from "./Ago.js";
-import { plural, tokens } from "../lib/format.js";
+import { useSessionName } from "../lib/queries.js";
 import { sessionHref } from "../lib/route.js";
-import { EmptyState, Badge } from "./primitives.js";
+import { Outcome } from "./primitives.js";
 import { canStop, StopRun } from "./StopRun.js";
 
-const RunCard = memo(function Card({ run }: { run: ActiveRun }) {
+const ActiveRow = memo(function Row({ run, name }: { run: ActiveRun; name: string }) {
   return (
-    <article className="run">
-      <div className="run-head">
-        <a className="run-key wrap" href={sessionHref(run.sessionKey)}>
-          {run.sessionKey}
-        </a>
-        <Badge tone="info">{run.agent || "main"}</Badge>
-        {canStop(run.sessionKey) ? <StopRun sessionKey={run.sessionKey} /> : null}
+    <li>
+      <div className="row">
+        <h3 className="row-title">
+          <a className="row-cover" href={sessionHref(run.sessionKey)}>
+            {name}
+          </a>
+        </h3>
+        <p className="row-note">
+          {run.current ? (
+            <>
+              Running <span className="mono">{run.current}</span>
+            </>
+          ) : (
+            "Thinking"
+          )}
+        </p>
+        <p className="row-side">
+          <span className="nowrap">
+            started <Ago at={run.startedAt} />
+          </span>
+          {canStop(run.sessionKey) ? <StopRun sessionKey={run.sessionKey} /> : null}
+        </p>
+        <span className="chevron" aria-hidden="true" />
       </div>
-      <p className="run-now">
-        <span className="pulse-dot" aria-hidden="true" />
-        {run.current ? (
-          <>
-            running <span className="mono">{run.current}</span>
-          </>
-        ) : (
-          "thinking…"
-        )}
-      </p>
-      <p className="run-facts">
-        <span>
-          started <Ago at={run.startedAt} />
-        </span>
-        <span>{plural(run.turns, "turn")}</span>
-        <span>{tokens(run.tokens)} tokens</span>
-        <span>{plural(run.toolCalls, "tool call")}</span>
-        {run.sources.length ? <span>{run.sources.join(", ")}</span> : null}
-      </p>
-    </article>
+    </li>
   );
 });
 
-export function RunList({ runs }: { runs: readonly ActiveRun[] }) {
-  if (runs.length === 0) {
-    return <EmptyState>Nothing is running. New events, routines and messages start runs automatically.</EmptyState>;
-  }
+function EndedRow({ run }: { run: SnapshotRunRow }) {
+  const title = run.title ?? run.sessionKey ?? "Without a conversation";
   return (
-    <div className="runs">
-      {runs.map((run) => (
-        <RunCard key={run.id} run={run} />
+    <li>
+      <div className="row">
+        <h3 className="row-title">
+          {run.sessionKey ? (
+            <a className="row-cover" href={sessionHref(run.sessionKey)}>
+              {title}
+            </a>
+          ) : (
+            title
+          )}
+        </h3>
+        <p className="row-side">
+          <Outcome outcome={run.outcome} />
+          <span className="nowrap">
+            <Ago at={run.createdAt} />
+          </span>
+        </p>
+        {run.sessionKey ? <span className="chevron" aria-hidden="true" /> : null}
+      </div>
+    </li>
+  );
+}
+
+const NONE: readonly SnapshotRunRow[] = [];
+
+/** Runs, each a link to its conversation: those at work first, then those that ended, newest first. */
+export function RunList({ active, ended = NONE }: { active: readonly ActiveRun[]; ended?: readonly SnapshotRunRow[] }) {
+  const name = useSessionName();
+  return (
+    <ul className="rows">
+      {active.map((run) => (
+        <ActiveRow key={run.id} run={run} name={name(run.sessionKey)} />
       ))}
-    </div>
+      {ended.map((run) => (
+        <EndedRow key={run.id} run={run} />
+      ))}
+    </ul>
   );
 }

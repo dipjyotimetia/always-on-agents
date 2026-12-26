@@ -9,6 +9,7 @@ import { runAgent } from "../src/agent/loop.js";
 import { readDecisions } from "../src/agent/sdk/approvals.js";
 import type { BrainInput } from "../src/agent/types.js";
 import { listApprovals, listEvents, listOutbox, listSessions } from "../src/http/ui/api.js";
+import { getDashboardSnapshot } from "../src/http/ui/snapshot.js";
 import { MATCH_END, MATCH_START } from "../src/http/ui/types.js";
 import { claimPendingBatch, insertEvent } from "../src/inbox/store.js";
 import { indexMessages } from "../src/memory/search.js";
@@ -54,6 +55,20 @@ describe("a reason with a denial", () => {
     const [row] = listApprovals(db, config);
     expect(row).toMatchObject({ status: "denied", reason: "Ask Priya first.", result: "" });
     expect(listAudit(db, 1)[0]?.detail).toContain("reason: Ask Priya first.");
+  });
+
+  it("comes with what the conversation is about", () => {
+    const { db, config } = runtime;
+    insertEvent(db, { source: "ui", sourceId: "mail-1", sessionKey: "ui:mail", payload: { text: "Answer Priya" } });
+    db.run(
+      "INSERT INTO run_log (inbox_id, session_key, event_ids, outcome) VALUES ('default', 'ui:mail', '[]', 'deferred')",
+    );
+    ask();
+    expect(listApprovals(db, config)[0]).toMatchObject({ sessionKey: "ui:mail", title: "Answer Priya" });
+    const shown = getDashboardSnapshot(db, config);
+    expect(shown.approvals[0]).toMatchObject({ title: "Answer Priya" });
+    expect(shown.runs[0]).toMatchObject({ outcome: "deferred", title: "Answer Priya" });
+    expect(listEvents(db, {}).rows).toMatchObject([{ sessionKey: "ui:mail", title: "Answer Priya" }]);
   });
 
   it("is left out of an approval, and a result is never taken for one", () => {

@@ -11,19 +11,20 @@ import type {
 import { useConfirm } from "../components/ConfirmDialog.js";
 import { QueryView } from "../components/ErrorState.js";
 import { Field, focusOnce, Select } from "../components/form.js";
-import { Badge, Button, KeyValue, Panel, Skeleton, StatusBadge } from "../components/primitives.js";
+import { HelpTip } from "../components/HelpTip.js";
+import { Badge, Button, Panel, ScreenSkeleton } from "../components/primitives.js";
 import { call } from "../lib/api.js";
 import { webUrl } from "../lib/mcp-form.js";
-import { providerState, wayId, wayLabel } from "../lib/models.js";
+import { needsSignIn, wayId, wayLabel } from "../lib/models.js";
 import { keys, useAction, useModelProviders } from "../lib/queries.js";
 
 export function Models() {
   const providers = useModelProviders();
   return (
-    <QueryView query={providers} skeleton={<Skeleton lines={8} />}>
+    <QueryView query={providers} skeleton={<ScreenSkeleton />}>
       {(view) => (
         <div className="grid">
-          <Answering view={view} />
+          <InUse view={view} />
           {view.providers.map((provider) => (
             <ProviderPanel key={provider.id} provider={provider} engine={view.engine} />
           ))}
@@ -34,7 +35,7 @@ export function Models() {
 }
 
 /** Which model new work goes to, before the list of all of them. */
-function Answering({ view: { chosen, providers } }: { view: ModelProvidersResponse }) {
+function InUse({ view: { chosen, providers, engine } }: { view: ModelProvidersResponse }) {
   const provider = providers.find((item) => item.inUse);
   const reset = useAction({
     run: () => call(api.resetModel, {}),
@@ -43,39 +44,52 @@ function Answering({ view: { chosen, providers } }: { view: ModelProvidersRespon
   });
   return (
     <Panel
-      title="Answering now"
+      title="Model in use"
       actions={
         chosen ? (
           <Button size="small" disabled={reset.isPending} onClick={() => reset.mutate(undefined)}>
-            Use the settings
+            Use the one in the settings
           </Button>
         ) : null
       }
     >
-      <div className="stack">
-        {provider ? (
-          <p className="wrap">
-            {provider.name} with <span className="mono">{provider.model}</span>
+      {provider ? (
+        <>
+          <p className="headline wrap">{provider.model}</p>
+          <p className="muted">
+            {provider.name}
+            {engine === "claude-agent-sdk" ? ", through the Claude Agent SDK" : ""}
           </p>
-        ) : (
-          <p className="wrap">
-            <Badge tone="warn">no provider</Badge> A stand-in for tests answers with fixed text. Set up a provider
-            below, then press Use.
-          </p>
-        )}
-        {chosen ? (
-          <p className="hint wrap">The model was chosen here, in place of the one in the agent's settings.</p>
-        ) : null}
-      </div>
+        </>
+      ) : (
+        <p className="banner banner-warn">
+          None. A stand-in for tests answers with fixed text until you set up a provider and press “Use this provider”.
+        </p>
+      )}
     </Panel>
   );
 }
 
 const PAID_BY: Record<Exclude<ModelProviderStatus["access"], "none">, string> = {
-  "api-key": "API key",
-  plan: "Claude subscription",
-  "sign-in": "your sign-in",
+  "api-key": "Paid by API key.",
+  plan: "Paid by your Claude subscription.",
+  "sign-in": "Paid by your sign-in.",
 };
+
+/** What there is to know before using a provider, in a line. */
+function Facts({ provider }: { provider: ModelProviderStatus }) {
+  const facts = [
+    // More than one way to pay is there to choose from: which one is it?
+    provider.access !== "none" && provider.ways.length > 1 ? PAID_BY[provider.access] : "",
+    ...provider.keys.map(({ kind, from }) =>
+      from ? `${KEY_NAMES[kind]} ${from === "here" ? "entered here" : "from the settings"}.` : "",
+    ),
+    provider.signIn?.account ? `Signed in as ${provider.signIn.account}.` : "",
+    provider.fallback && !provider.inUse ? "Answers when the model in use cannot." : "",
+  ].filter(Boolean);
+  if (needsSignIn(provider)) return <Badge tone="bad">sign in needed</Badge>;
+  return facts.length ? <p className="muted wrap">{facts.join(" ")}</p> : null;
+}
 
 function ProviderPanel({ provider, engine }: { provider: ModelProviderStatus; engine: ModelEngine }) {
   const [switching, setSwitching] = useState(false);
@@ -87,45 +101,30 @@ function ProviderPanel({ provider, engine }: { provider: ModelProviderStatus; en
     invalidates: [],
     onSuccess: setResult,
   });
-  const state = providerState(provider);
   const usable = provider.access === "sign-in" ? provider.signIn?.signedIn === true : provider.access === "api-key";
   return (
     <Panel
       id={`provider-${provider.id}`}
-      title={
-        <>
-          {provider.name}
-          <StatusBadge status={state.label} tone={state.tone} />
-          {provider.inUse ? <Badge>in use</Badge> : provider.fallback ? <Badge>fallback</Badge> : null}
-        </>
-      }
+      title={provider.name}
       actions={
         <>
           {usable ? (
-            <Button disabled={check.isPending} onClick={() => check.mutate(undefined)}>
-              {check.isPending ? "Testing…" : "Test"}
+            <Button size="small" disabled={check.isPending} onClick={() => check.mutate(undefined)}>
+              Test connection
             </Button>
           ) : null}
           {provider.ways.length > 0 && !switching ? (
-            <Button onClick={() => setSwitching(true)}>{provider.inUse ? "Change model" : "Use"}</Button>
+            <Button size="small" onClick={() => setSwitching(true)}>
+              {provider.inUse ? "Change model" : "Use this provider"}
+            </Button>
           ) : null}
         </>
       }
     >
       <div className="stack">
-        <KeyValue
-          items={[
-            ...(provider.access === "none" ? [] : [{ term: "Paid by", value: PAID_BY[provider.access] }]),
-            { term: "Model", value: provider.model, mono: true },
-            ...(provider.inUse && engine === "claude-agent-sdk" ? [{ term: "Engine", value: "Claude Agent SDK" }] : []),
-            ...provider.keys.flatMap(({ kind, from }) =>
-              from ? [{ term: KEY_NAMES[kind], value: from === "here" ? "entered here" : "from the settings" }] : [],
-            ),
-            ...(provider.signIn?.account ? [{ term: "Account", value: provider.signIn.account }] : []),
-          ]}
-        />
+        <Facts provider={provider} />
         {result ? (
-          <p className={result.ok ? "hint wrap" : "banner banner-bad wrap"} role="status">
+          <p className={result.ok ? "wrap" : "banner banner-bad wrap"} role="status">
             {result.message}
           </p>
         ) : null}
@@ -145,8 +144,13 @@ function ProviderPanel({ provider, engine }: { provider: ModelProviderStatus; en
 }
 
 const INTRO: Record<SignInProviderId, string> = {
-  openai: "Sign in with ChatGPT to use your plan instead of an API key.",
+  openai: "This uses your ChatGPT plan instead of an API key.",
   openrouter: "One account for models of many providers. OpenRouter bills your credits there.",
+};
+
+const SIGN_IN: Record<SignInProviderId, string> = {
+  openai: "Sign in with ChatGPT",
+  openrouter: "Sign in with OpenRouter",
 };
 
 function SignIn({
@@ -183,7 +187,7 @@ function SignIn({
   return (
     <div className="signin">
       {signIn.problem ? <p className="banner banner-bad wrap">{signIn.problem}</p> : null}
-      {signOut.data?.note ? <p className="hint wrap">{signOut.data.note}</p> : null}
+      {signOut.data?.note ? <p className="wrap">{signOut.data.note}</p> : null}
       {signIn.pending ? (
         <Finish id={id} url={signIn.pending.url} />
       ) : signIn.signedIn ? (
@@ -193,23 +197,21 @@ function SignIn({
           </Button>
         </div>
       ) : (
-        <>
-          <p>{INTRO[id]}</p>
-          <div className="actions">
-            <Button
-              variant={provider.inUse ? "primary" : "default"}
-              disabled={start.isPending}
-              onClick={() => start.mutate(false)}
-            >
-              {id === "openai" ? "Sign in with ChatGPT" : "Sign in with OpenRouter"}
+        <div className="actions">
+          <Button
+            variant={provider.inUse ? "primary" : "default"}
+            disabled={start.isPending}
+            onClick={() => start.mutate(false)}
+          >
+            {SIGN_IN[id]}
+          </Button>
+          <HelpTip about={SIGN_IN[id]}>{INTRO[id]}</HelpTip>
+          {signIn.account ? (
+            <Button disabled={start.isPending} onClick={() => start.mutate(true)}>
+              Use another account
             </Button>
-            {signIn.account ? (
-              <Button disabled={start.isPending} onClick={() => start.mutate(true)}>
-                Use another account
-              </Button>
-            ) : null}
-          </div>
-        </>
+          ) : null}
+        </div>
       )}
     </div>
   );
@@ -241,12 +243,12 @@ function Finish({ id, url }: { id: SignInProviderId; url: string }) {
           Open the sign-in page
         </a>
         <Button disabled={cancel.isPending} onClick={() => cancel.mutate(undefined)}>
-          Cancel
+          Cancel sign-in
         </Button>
       </div>
       <Field
         label={id === "openai" ? "Address of the last page" : "Code from the last page"}
-        hint={
+        help={
           id === "openai"
             ? "Only needed when this browser is on another machine than the agent. The last page then does not load: copy its address, which starts with http://127.0.0.1, and paste it here."
             : "OpenRouter shows a code at the end. It works once, for 10 minutes."
@@ -261,7 +263,7 @@ function Finish({ id, url }: { id: SignInProviderId; url: string }) {
       </Field>
       <div className="actions">
         <Button type="submit" disabled={finish.isPending || !answer.trim()}>
-          {finish.isPending ? "Finishing…" : "Finish"}
+          Finish sign-in
         </Button>
       </div>
     </form>
@@ -269,7 +271,7 @@ function Finish({ id, url }: { id: SignInProviderId; url: string }) {
 }
 
 const KEY_NAMES: Record<ModelKeyKind, string> = { "api-key": "API key", plan: "Subscription token" };
-const KEY_HINTS: Record<ModelKeyKind, string> = {
+const KEY_HELP: Record<ModelKeyKind, string> = {
   "api-key": "Checked with the provider, then kept on the agent's machine. It is never shown again.",
   plan: "Run claude setup-token on a computer with Claude Code, and paste the token it prints. It is kept on the agent's machine and never shown again.",
 };
@@ -348,7 +350,7 @@ function KeyForm({
         save.mutate(false);
       }}
     >
-      <Field label={`${provider.name} ${kind === "plan" ? "subscription token" : "API key"}`} hint={KEY_HINTS[kind]}>
+      <Field label={`${provider.name} ${kind === "plan" ? "subscription token" : "API key"}`} help={KEY_HELP[kind]}>
         <input
           ref={focusOnce}
           type="password"
@@ -365,7 +367,7 @@ function KeyForm({
       ) : null}
       <div className="actions">
         <Button type="submit" variant="primary" disabled={save.isPending || !key.trim()}>
-          {save.isPending ? "Checking…" : "Save"}
+          {kind === "plan" ? "Save token" : "Save key"}
         </Button>
         {save.data?.ok === false && save.data.canForce ? (
           <Button disabled={save.isPending || !key.trim()} onClick={() => save.mutate(true)}>
@@ -440,13 +442,7 @@ function Switch({
       ) : null}
       <Field
         label="Model"
-        hint={
-          offered.isLoading
-            ? "Reading the models you can use…"
-            : models.length > 0
-              ? `${models.length} to choose from. Clear the field to see them all.`
-              : "Type the model's id."
-        }
+        help={models.length > 0 ? "Clear the field to see every model you can use." : "The model's id."}
       >
         <input
           ref={focusOnce}
@@ -476,7 +472,7 @@ function Switch({
       ) : null}
       <div className="actions">
         <Button type="submit" variant="primary" disabled={use.isPending || !model.trim()}>
-          {use.isPending ? "Checking…" : provider.inUse ? "Use this model" : `Switch to ${provider.name}`}
+          {provider.inUse ? "Use this model" : `Switch to ${provider.name}`}
         </Button>
         {refused ? (
           <Button disabled={use.isPending || !model.trim()} onClick={() => use.mutate(true)}>
@@ -485,7 +481,6 @@ function Switch({
         ) : null}
         <Button onClick={onDone}>Cancel</Button>
       </div>
-      <p className="hint">New work uses it at once. A run that has started keeps its model.</p>
     </form>
   );
 }

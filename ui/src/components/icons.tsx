@@ -199,22 +199,6 @@ export const IconSignOut = () => (
     <path d="M14 4.5h4a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-4M10 16l-4-4 4-4M6 12h10" />
   </Icon>
 );
-export const IconHeart = () => (
-  <Icon>
-    <path d="M3 12h3.5l2-4 3 8 2-4H21" />
-  </Icon>
-);
-export const IconMegaphone = () => (
-  <Icon>
-    <path d="M4 10v4h3l7 4V6L7 10z" />
-    <path d="M17.5 9a4 4 0 0 1 0 6" />
-  </Icon>
-);
-export const IconTool = () => (
-  <Icon size={15}>
-    <path d="M14.5 6.5a4 4 0 0 0-5.3 5.2L4 17l3 3 5.3-5.2a4 4 0 0 0 5.2-5.3l-2.5 2.5-2.5-.5-.5-2.5z" />
-  </Icon>
-);
 const IconHost = () => (
   <Icon>
     <rect x="4" y="4" width="16" height="7" rx="1.5" />

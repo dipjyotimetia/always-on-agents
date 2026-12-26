@@ -1,18 +1,18 @@
 import type { Notice } from "../lib/attention.js";
 
-export function NoticeList({ items, label }: { items: readonly Notice[]; label: string }) {
+/** What stops all work, above every view. */
+export function NoticeList({ items }: { items: readonly Notice[] }) {
   if (items.length === 0) return null;
   return (
-    <ul className="notices" aria-label={label}>
+    <ul className="notices" aria-label="Status">
       {items.map((item) => (
         <li key={item.id} className={`notice notice-${item.tone}`}>
-          <span className="notice-dot" aria-hidden="true" />
           <p>
-            <b>{item.title}</b> <span>{item.detail}</span>
+            <b>{item.title}</b> {item.detail}
           </p>
           {item.href ? (
             <a className="btn btn-ghost btn-small" href={item.href}>
-              {item.action ?? "Open"}
+              {item.action}
             </a>
           ) : null}
         </li>

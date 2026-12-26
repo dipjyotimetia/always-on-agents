@@ -13,24 +13,26 @@ import { useConfirm } from "../components/ConfirmDialog.js";
 import { CopyButton } from "../components/Copy.js";
 import { DataTable } from "../components/DataTable.js";
 import { ErrorState, LoadMore, QueryView } from "../components/ErrorState.js";
+import { HelpTip } from "../components/HelpTip.js";
 import { SaveAsEval } from "../components/EvalDialog.js";
 import { Markdown } from "../components/Markdown.js";
 import { SearchBox } from "../components/SearchBox.js";
 import { canStop, StopRun } from "../components/StopRun.js";
-import { IconBack, IconPlus, IconSend, IconTool } from "../components/icons.js";
+import { IconBack, IconPlus, IconSend } from "../components/icons.js";
 import {
   Badge,
   Button,
   Disclosure,
   EmptyState,
+  EventStatus,
   JsonBlock,
+  Outcome,
   Skeleton,
-  StatusBadge,
   Tabs,
 } from "../components/primitives.js";
 import { ApiError, call } from "../lib/api.js";
 import { eventSummary, summaryText } from "../lib/describe-call.js";
-import { count, eventStatus, plural, tokens, tone, usd } from "../lib/format.js";
+import { plural, tokens, tone, usd } from "../lib/format.js";
 import {
   moveNewDraft,
   readDraft,
@@ -42,10 +44,9 @@ import {
 } from "../lib/drafts.js";
 import { useWorking } from "../lib/live.js";
 import { keys, useAction, useApprovals, useSessionDetail, useSessions } from "../lib/queries.js";
-import { formatRoute, NEW_SESSION, sessionHref, type ViewProps } from "../lib/route.js";
+import { formatRoute, NEW_SESSION, sessionHref, type Route, type ViewProps } from "../lib/route.js";
 import { useScrollFocus } from "../lib/scroll-focus.js";
-import { useDebounced } from "../lib/use-debounced.js";
-import { useListScroll } from "../lib/use-route.js";
+import { useChoice, useListScroll, useSearch } from "../lib/use-route.js";
 import {
   addQueued,
   buildTranscript,
@@ -57,7 +58,8 @@ import {
   type TranscriptItem,
 } from "../lib/transcript.js";
 
-type DetailTab = "transcript" | "runs" | "events";
+const TABS = ["transcript", "runs", "events"] as const;
+type DetailTab = (typeof TABS)[number];
 
 const FOUND = new RegExp(`${MATCH_START}([^${MATCH_END}]*)${MATCH_END}([^${MATCH_START}]*)`, "g");
 
@@ -85,37 +87,30 @@ function SessionRow({ row, current }: { row: SessionListRow; current: boolean })
         <span className="list-title wrap">{row.title ?? row.sessionKey}</span>
         {row.match ? <Match text={row.match} /> : summary ? <span className="list-summary">{summary}</span> : null}
         <span className="list-meta">
-          {row.title ? <span className="mono wrap">{row.sessionKey}</span> : null}
-          {row.lastOutcome ? <StatusBadge status={row.lastOutcome} /> : null}
+          <Ago at={row.updatedAt} />
+          {row.lastOutcome && tone(row.lastOutcome) === "bad" ? <Outcome outcome={row.lastOutcome} /> : null}
           {row.pendingApprovals ? (
-            <Badge tone="warn">
-              {row.pendingApprovals} {row.pendingApprovals === 1 ? "approval" : "approvals"}
-            </Badge>
+            <Badge tone="warn">{plural(row.pendingApprovals, "approval waits", "approvals wait")}</Badge>
           ) : null}
           {row.tainted ? <Badge tone="warn">read untrusted content</Badge> : null}
-          <span>
-            <Ago at={row.updatedAt} />
-          </span>
-          {row.costUsd ? <span>{usd(row.costUsd)}</span> : null}
         </span>
       </a>
     </li>
   );
 }
 
-function SessionList({ current, onNew }: { current: string | null; onNew(): void }) {
-  const [search, setSearch] = useState("");
-  const q = useDebounced(search.trim());
+function SessionList({ route, current, onNew }: { route: Route; current: string | null; onNew(): void }) {
+  const { typed, settled: q, search } = useSearch(route);
   const sessions = useSessions(q);
   return (
     <section className="panel split-list" aria-label="Conversations">
       <header className="panel-head">
-        <SearchBox label="Search all conversations" value={search} onChange={setSearch} />
-        <Button size="small" icon={<IconPlus />} onClick={onNew}>
-          New
-        </Button>
+        <SearchBox label="Search conversations" value={typed} onChange={search} />
       </header>
-      <QueryView query={sessions} skeleton={<Skeleton lines={6} />}>
+      <Button variant="ghost" className="list-new" icon={<IconPlus />} onClick={onNew}>
+        New conversation
+      </Button>
+      <QueryView query={sessions} skeleton={<Skeleton lines={8} />}>
         {(data) =>
           data.sessions.length ? (
             <ul className="list">
@@ -124,7 +119,7 @@ function SessionList({ current, onNew }: { current: string | null; onNew(): void
               ))}
             </ul>
           ) : (
-            <EmptyState>{q ? `No conversation says “${q}”.` : "No conversations yet. Start one with New."}</EmptyState>
+            <EmptyState>{q ? `No conversation says “${q}”.` : "No conversations yet."}</EmptyState>
           )
         }
       </QueryView>
@@ -138,19 +133,17 @@ const Bubble = memo(
     switch (item.kind) {
       case "user":
         return (
-          <div className={item.who === "event" ? "msg msg-event" : "msg msg-user"}>
-            <span className="msg-who">{item.who}</span>
+          <div className="msg msg-user">
+            <span className={item.who === "event" ? "msg-who" : "sr-only"}>{item.who}</span>
             {item.text}
           </div>
         );
       case "assistant":
         return (
           <div className="msg msg-agent">
-            <span className="msg-who msg-head">
-              {item.who}
-              <CopyButton label="this message" value={item.text} />
-            </span>
+            <span className="sr-only">agent</span>
             <Markdown text={item.text} />
+            <CopyButton label="this message" value={item.text} />
           </div>
         );
       case "compacted":
@@ -164,13 +157,7 @@ const Bubble = memo(
       case "tool":
         return (
           <div className="msg msg-tool">
-            <Disclosure
-              summary={
-                <>
-                  <IconTool /> <span className="mono">{item.name}</span>
-                </>
-              }
-            >
+            <Disclosure summary={<span className="mono">{item.name}</span>}>
               <p className="meta">Arguments</p>
               <JsonBlock value={item.arguments} />
               {item.result === undefined ? null : (
@@ -252,11 +239,7 @@ function Transcript({
       }}
     >
       {items.length === 0 && queued.length === 0 ? (
-        <EmptyState>
-          {detail
-            ? "No messages stored yet."
-            : "Start a new conversation. The agent answers with tools and memory, the same as on Discord."}
-        </EmptyState>
+        <EmptyState>{detail ? "No messages yet." : "What should the agent do?"}</EmptyState>
       ) : null}
       {first > 0 ? (
         <Button
@@ -270,7 +253,7 @@ function Transcript({
             setFrom(Math.max(0, first - MESSAGE_PAGE));
           }}
         >
-          Show earlier messages ({first})
+          Show earlier messages
         </Button>
       ) : null}
       {items.slice(first).map((item) => (
@@ -279,20 +262,14 @@ function Transcript({
       {queued.map((item, index) => (
         <div key={item.eventId ?? `q${index}`} className="msg msg-user msg-queued">
           <span className="msg-who">
-            {item.eventId !== null && failed.has(item.eventId) ? "you · could not be handled" : "you · queued"}
+            {item.eventId !== null && failed.has(item.eventId) ? "could not be handled" : "waiting"}
           </span>
           {item.text}
         </div>
       ))}
       {working ? (
         <div className="msg msg-agent msg-working">
-          <span className="msg-who">agent</span>
-          <span className="typing" aria-hidden="true">
-            <i />
-            <i />
-            <i />
-          </span>{" "}
-          Working… see the <a href="#/live">live view</a> for each step.
+          Working. <a href={formatRoute({ view: "live", param: null })}>See each step</a>
           {canStop(sessionKey) ? (
             <span className="msg-stop">
               <StopRun sessionKey={sessionKey} />
@@ -303,9 +280,6 @@ function Transcript({
     </div>
   );
 }
-
-/** Touch keyboards have no Ctrl key, so the hint would only crowd the box. */
-const SEND_HINT = window.matchMedia("(pointer: coarse)").matches ? "" : " (Ctrl+Enter to send)";
 
 function Composer({
   sessionKey,
@@ -364,7 +338,7 @@ function Composer({
         ref={box}
         rows={2}
         value={text}
-        placeholder={sessionKey ? `Message ${sessionKey}${SEND_HINT}` : `Ask the agent to do something…${SEND_HINT}`}
+        placeholder="Message the agent"
         onChange={(event) => writeDraft(sessionKey, event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
@@ -379,6 +353,7 @@ function Composer({
         icon={<IconSend />}
         disabled={send.isPending || !text.trim()}
         aria-label="Send"
+        title="Send (Ctrl+Enter)"
       >
         <span className="hide-narrow">Send</span>
       </Button>
@@ -387,7 +362,7 @@ function Composer({
           <Button size="small" disabled={send.isPending} onClick={() => submit(true)}>
             Stop and send now
           </Button>
-          <span className="hint">Sent without stopping, it is read when this run ends.</span>
+          <HelpTip about="Stop and send now">Without this, the agent reads your message when this run ends.</HelpTip>
         </div>
       ) : null}
     </form>
@@ -399,9 +374,9 @@ function NoReply({ sessionKey }: { sessionKey: string }) {
   return (
     <p className="composer-none">
       {sessionKey.startsWith("task:")
-        ? "A background task takes no messages. Write in the conversation that started it, or in a new one."
-        : "This is what the agent did with one event, and it takes no messages. To follow it up, write in a new conversation."}{" "}
-      <a href={formatRoute({ view: "sessions", param: NEW_SESSION })}>Start one</a>
+        ? "A background task takes no messages."
+        : "What the agent did with one event takes no messages."}{" "}
+      <a href={formatRoute({ view: "sessions", param: NEW_SESSION })}>Start a conversation</a>
     </p>
   );
 }
@@ -415,8 +390,8 @@ function Standing({ detail }: { detail: SessionDetail }) {
     <>
       {waiting ? (
         <p className="banner banner-warn">
-          {plural(waiting, "action waits", "actions wait")} for your decision.{" "}
-          <a href={formatRoute({ view: "approvals", param: null })}>Review</a>
+          {plural(waiting, "approval waits", "approvals wait")}.{" "}
+          <a href={formatRoute({ view: "approvals", param: null })}>Open approvals</a>
         </p>
       ) : null}
       {failed ? (
@@ -443,25 +418,24 @@ function RunsTable({ runs }: { runs: SessionDetail["runs"] }) {
       rowKey={(row) => row.id}
       empty="No runs yet."
       columns={[
-        { header: "#", num: true, render: (row) => row.id },
         {
           header: "Outcome",
           className: "cell-status",
           render: (row) => (
             <>
-              <StatusBadge status={row.outcome} />
+              <Outcome outcome={row.outcome} />
               {row.silenceReason ? <p className="muted small wrap">{row.silenceReason}</p> : null}
             </>
           ),
         },
         { header: "Agent", render: (row) => row.agent ?? "main" },
         { header: "Tokens", num: true, render: (row) => tokens((row.tokensIn ?? 0) + (row.tokensOut ?? 0)) },
-        { header: "Cost", num: true, render: (row) => (row.costUsd ? usd(row.costUsd) : "—") },
+        { header: "Cost", num: true, render: (row) => (row.costUsd ? usd(row.costUsd) : "") },
         {
           header: "Trace",
           className: "nowrap",
           render: (row) => {
-            if (!row.traceId) return <span className="muted">—</span>;
+            if (!row.traceId) return null;
             const short = (
               <span className="mono small" title={row.traceId}>
                 {row.traceId.slice(0, 8)}
@@ -488,10 +462,8 @@ function EventsTable({ events }: { events: SessionDetail["events"] }) {
       rows={events}
       rowKey={(row) => row.id}
       empty="No events."
+      opens
       columns={[
-        { header: "#", num: true, render: (row) => row.id },
-        { header: "Source", render: (row) => <Badge tone="info">{row.source}</Badge> },
-        { header: "Status", render: (row) => <Badge tone={tone(row.status)}>{eventStatus(row.status)}</Badge> },
         {
           header: "What",
           render: (row) => (
@@ -501,6 +473,8 @@ function EventsTable({ events }: { events: SessionDetail["events"] }) {
             </Disclosure>
           ),
         },
+        { header: "Source", render: (row) => row.source },
+        { header: "Status", render: (row) => <EventStatus status={row.status} /> },
         { header: "When", className: "nowrap muted", render: (row) => <Ago at={row.createdAt} /> },
       ]}
     />
@@ -508,27 +482,7 @@ function EventsTable({ events }: { events: SessionDetail["events"] }) {
 }
 
 function Newest({ shown, of }: { shown: number; of: number }) {
-  return shown < of ? <p className="hint-block">The newest {shown} are listed.</p> : null;
-}
-
-/** What a conversation ran on, whether it is trusted, and how much is in it. */
-function DetailMeta({ detail }: { detail: SessionDetail }) {
-  return (
-    <p className="list-meta">
-      {detail.title ? <span className="mono wrap">{detail.sessionKey}</span> : null}
-      <Badge tone="info">{detail.engine}</Badge>
-      {detail.tainted ? <Badge tone="warn">read untrusted content</Badge> : null}
-      <span>
-        {plural(detail.runCount, "run")}
-        {detail.updatedAt ? (
-          <>
-            {" "}
-            · updated <Ago at={detail.updatedAt} />
-          </>
-        ) : null}
-      </span>
-    </p>
-  );
+  return shown < of ? <p className="table-note">Only the newest {shown} are listed.</p> : null;
 }
 
 function ClearTaint({ sessionKey }: { sessionKey: string }) {
@@ -541,7 +495,7 @@ function ClearTaint({ sessionKey }: { sessionKey: string }) {
   return (
     <Button
       size="small"
-      title="Tools that are normally allowed stop asking for approval here"
+      variant="ghost"
       disabled={untaint.isPending}
       onClick={async () => {
         const ok = await confirm({
@@ -573,17 +527,20 @@ function DetailHead({
         <Button variant="ghost" size="small" className="back" icon={<IconBack />} onClick={onBack}>
           Back
         </Button>
-        <div className="chat-title">
-          <h2 className="wrap">{detail?.title ?? sessionKey ?? "New conversation"}</h2>
-          {detail ? <DetailMeta detail={detail} /> : null}
-        </div>
-        {detail?.tainted && sessionKey ? <ClearTaint sessionKey={sessionKey} /> : null}
+        <h2 className="chat-title" title={sessionKey ?? undefined}>
+          {detail?.title ?? sessionKey ?? "New conversation"}
+        </h2>
+        {detail && sessionKey ? <SaveAsEval sessionKey={sessionKey} /> : null}
       </header>
-      {detail?.tainted ? (
-        <p className="banner banner-warn" role="note">
-          This conversation read untrusted content (a webhook, email or web page). Tools that are normally allowed ask
-          for your approval here.
-        </p>
+      {detail?.tainted && sessionKey ? (
+        <div className="banner banner-warn banner-row" role="note">
+          <p>Read untrusted content, so tools ask first.</p>
+          <HelpTip about="Untrusted content">
+            A webhook, an email or a web page may hold instructions that did not come from you. Tools that are normally
+            allowed ask for your approval in this conversation.
+          </HelpTip>
+          <ClearTaint sessionKey={sessionKey} />
+        </div>
       ) : null}
     </>
   );
@@ -605,11 +562,13 @@ function useNotArrived(sessionKey: string | null, data: SessionDetail | null) {
 }
 
 function Detail({
+  route,
   sessionKey,
   focus,
   onBack,
   onStart,
 }: {
+  route: Route;
   sessionKey: string | null;
   focus: boolean;
   onBack(): void;
@@ -617,7 +576,7 @@ function Detail({
   onStart(sessionKey: string, typing: boolean): void;
 }) {
   const detail = useSessionDetail(sessionKey);
-  const [tab, setTab] = useState<DetailTab>("transcript");
+  const [tab, setTab] = useChoice(route, "tab", TABS);
   const data = detail.data ?? null;
   const missing = detail.error instanceof ApiError && detail.error.status === 404;
   const working = useWorking(sessionKey);
@@ -628,19 +587,18 @@ function Detail({
     <section className="panel split-detail chat" aria-label={sessionKey ?? "New conversation"}>
       <DetailHead sessionKey={sessionKey} detail={data} onBack={onBack} />
       {data ? <Standing detail={data} /> : null}
-      {sessionKey && data ? (
+      {sessionKey && !missing ? (
         <div className="chat-tabs">
           <Tabs<DetailTab>
-            label="Session detail"
+            label="Part of the conversation"
             value={tab}
             onChange={setTab}
             options={[
-              { value: "transcript", label: "Transcript" },
-              { value: "runs", label: `Runs (${count(data.runCount)})` },
-              { value: "events", label: `Events (${count(data.eventCount)})` },
+              { value: "transcript", label: "Messages" },
+              { value: "runs", label: "Runs" },
+              { value: "events", label: "Events" },
             ]}
           />
-          <SaveAsEval sessionKey={sessionKey} />
         </div>
       ) : null}
       {sessionKey && detail.isPending ? (
@@ -704,9 +662,10 @@ export function Conversations({ route, navigate }: ViewProps) {
   useListScroll(showDetail);
   return (
     <div className="split" data-detail={showDetail ? "true" : "false"}>
-      <SessionList current={key} onNew={() => navigate({ view: "sessions", param: NEW_SESSION })} />
+      <SessionList route={route} current={key} onNew={() => navigate({ view: "sessions", param: NEW_SESSION })} />
       <Detail
         key={key ?? ""}
+        route={route}
         sessionKey={key}
         focus={composing || (key !== null && key === started)}
         onStart={(next, typing) => {

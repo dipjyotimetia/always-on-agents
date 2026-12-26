@@ -61,7 +61,7 @@ export function QueryView<T>({
 }) {
   if (query.data !== undefined) return <>{children(query.data)}</>;
   if (query.isError) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
-  return <>{skeleton ?? <Skeleton lines={4} />}</>;
+  return <>{skeleton === undefined ? <Skeleton lines={4} /> : skeleton}</>;
 }
 
 /** "Load more" under a paged list; nothing once the last page is in. */

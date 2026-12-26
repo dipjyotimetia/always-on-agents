@@ -569,16 +569,11 @@ describe("goals and outreach API", () => {
     }
   });
 
-  it("skips an unreadable goal entry instead of failing the dashboard and goals list", async () => {
+  it("skips an unreadable goal entry instead of failing the goals list", async () => {
     goal("tidy-downloads");
     mkdirSync(path.join(runtime.config.memoryDir, "goals", "x.md"), { recursive: true });
     const { base, close } = await serve(runtime);
     try {
-      const dash = await fetch(`${base}/api/dashboard`, { headers: operator });
-      expect(dash.status).toBe(200);
-      expect(
-        z.object({ goals: z.object({ active: z.number(), total: z.number() }) }).parse(await dash.json()).goals,
-      ).toEqual({ active: 1, total: 1 });
       const list = await fetch(`${base}/api/goals`, { headers: operator });
       expect(list.status).toBe(200);
       expect(
@@ -634,12 +629,6 @@ describe("goals and outreach API", () => {
       expect(again.reopened).toBe(0);
       expect((await post(base, "/api/outreach/reopen", { topic: "!!!" })).status).toBe(400);
       expect((await post(base, "/api/outreach/reopen", {})).status).toBe(400);
-
-      const dash = z
-        .object({ goals: z.object({ active: z.number(), total: z.number() }), offers: z.object({ open: z.number() }) })
-        .parse(await (await fetch(`${base}/api/dashboard`, { headers: operator })).json());
-      expect(dash.offers.open).toBe(0);
-      expect(dash.goals).toEqual({ active: 0, total: 0 });
     } finally {
       await close();
     }

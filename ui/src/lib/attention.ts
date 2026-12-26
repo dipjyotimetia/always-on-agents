@@ -18,6 +18,7 @@ export type Notice = {
   title: string;
   detail: string;
   href?: string;
+  /** The words of the button that leads to `href`, where the notice is not a row that opens as a whole. */
   action?: string;
 };
 
@@ -101,7 +102,6 @@ function brokenServers(mcp: AttentionSource["mcp"]): Notice[] {
         title: `MCP server ${server.name} has a problem`,
         detail: server.lastError.slice(0, 160),
         href: link("mcp", server.id),
-        action: "Open",
       });
     }
   }
@@ -114,7 +114,6 @@ function brokenServers(mcp: AttentionSource["mcp"]): Notice[] {
       title: `MCP server ${name} could not start`,
       detail: problem.slice(0, 160),
       href: link("mcp"),
-      action: "Open",
     });
   }
   return out;
@@ -130,7 +129,6 @@ export function attention(d: AttentionSource): Notice[] {
       title: `Sign in to ${d.signInTo}`,
       detail: "The agent cannot work until you do. New work waits.",
       href: link("models"),
-      action: "Sign in",
     });
   }
   if (d.brain === "mock") {
@@ -140,7 +138,6 @@ export function attention(d: AttentionSource): Notice[] {
       title: "No model is set up",
       detail: "A stand-in for tests answers with fixed text. Enter a key or sign in to a provider.",
       href: link("models"),
-      action: "Set up",
     });
   }
   for (const item of d.mcp.elicitations) {
@@ -150,7 +147,6 @@ export function attention(d: AttentionSource): Notice[] {
       title: `${item.serverName} asks a question`,
       detail: "A run waits for your answer.",
       href: link("mcp", item.serverId),
-      action: "Answer",
     });
   }
   for (const lost of d.connectionProblems) {
@@ -162,7 +158,6 @@ export function attention(d: AttentionSource): Notice[] {
         ? (lost.reason ?? "").slice(0, 200)
         : `Down since ${dateTime(lost.since)}, and I keep trying. ${lost.reason ?? ""}`.trim().slice(0, 200),
       href: link("system", "connections"),
-      action: "See details",
     });
   }
   if (d.metrics.suspiciousCalls) {
@@ -172,7 +167,6 @@ export function attention(d: AttentionSource): Notice[] {
       title: `${plural(d.metrics.suspiciousCalls, "suspicious tool call")} in the last 24 hours`,
       detail: "See what the agent tried and what stopped it.",
       href: link("audit", "flagged"),
-      action: "Review",
     });
   }
   if (dead) {
@@ -182,7 +176,6 @@ export function attention(d: AttentionSource): Notice[] {
       title: `${plural(dead, "event")} could not be handled`,
       detail: "The agent stopped trying. Read the error, then retry.",
       href: link("logs", "dead"),
-      action: "Review",
     });
   }
   if (d.metrics.outboxFailed) {
@@ -192,7 +185,6 @@ export function attention(d: AttentionSource): Notice[] {
       title: `${plural(d.metrics.outboxFailed, "message was", "messages were")} not confirmed as delivered`,
       detail: "Send again, or say whether it arrived.",
       href: link("logs", "outbox"),
-      action: "Review",
     });
   }
   if (d.metrics.backgroundPaused && !d.metrics.budgetReached) {
@@ -202,7 +194,6 @@ export function attention(d: AttentionSource): Notice[] {
       title: "Background work is done for today",
       detail: "The rest of today's limit is kept for your own messages. Routines and events wait until midnight UTC.",
       href: link("usage"),
-      action: "See usage",
     });
   }
   if (d.metrics.hourlyLimitReached && !d.metrics.backgroundPaused && !d.metrics.budgetReached) {
@@ -212,7 +203,6 @@ export function attention(d: AttentionSource): Notice[] {
       title: "Background work is paused for up to an hour",
       detail: "It used its tokens for this hour. If you did not expect that, something may be running in a loop.",
       href: link("usage"),
-      action: "See usage",
     });
   }
   if (d.pendingSkills) {
@@ -222,7 +212,6 @@ export function attention(d: AttentionSource): Notice[] {
       title: `${plural(d.pendingSkills, "skill waits", "skills wait")} for your review`,
       detail: "The agent wrote it down to use again. It loads it only after you approve.",
       href: link("agents"),
-      action: "Review",
     });
   }
   for (const plugin of d.plugins) {
@@ -235,7 +224,6 @@ export function attention(d: AttentionSource): Notice[] {
           : `The ${plugin.name} plugin has a problem`,
       detail: (plugin.error ?? "").slice(0, 160),
       href: link("plugins"),
-      action: "Open",
     });
   }
   if (d.policyProblem !== null) {
@@ -249,7 +237,6 @@ export function attention(d: AttentionSource): Notice[] {
           260,
         ),
       href: link("policy"),
-      action: "Open",
     });
   }
   if (d.webhookProblems.length) {
@@ -259,7 +246,6 @@ export function attention(d: AttentionSource): Notice[] {
       title: `${plural(d.webhookProblems.length, "webhook setting is", "webhook settings are")} not in use`,
       detail: (d.webhookProblems[0] ?? "").slice(0, 160),
       href: link("webhooks"),
-      action: "Open",
     });
   }
   out.push(...brokenServers(d.mcp));
@@ -273,7 +259,6 @@ export function attention(d: AttentionSource): Notice[] {
         ? "It cannot open your current data. Read its notes before you move."
         : "See what changed and how to install it.",
       href: link("system", "updates"),
-      action: "See what's new",
     });
   }
   return out;

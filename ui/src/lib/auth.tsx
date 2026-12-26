@@ -45,7 +45,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const boot = useCallback(async () => {
     const whoami = await fetchWhoami();
-    if (whoami) document.title = `${whoami.agentName} · Control`;
+    if (whoami) document.title = whoami.agentName;
     if (whoami?.operator) {
       setState({ phase: "ready", whoami, operator: whoami.operator });
       return;

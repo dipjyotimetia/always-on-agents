@@ -199,6 +199,20 @@ function sessionTitle(db: Db, sessionKey: string): string | null {
   return title.length > TITLE_CHARS ? `${title.slice(0, TITLE_CHARS)}…` : title || null;
 }
 
+/** ROWS with what their conversations are about. A page often holds many rows of one, so each is looked up once. */
+export function withTitles<T extends { sessionKey: string | null }>(
+  db: Db,
+  rows: readonly T[],
+): (T & { title: string | null })[] {
+  const known = new Map<string, string | null>();
+  return rows.map((row) => {
+    if (row.sessionKey === null) return { ...row, title: null };
+    const title = known.has(row.sessionKey) ? (known.get(row.sessionKey) ?? null) : sessionTitle(db, row.sessionKey);
+    known.set(row.sessionKey, title);
+    return { ...row, title };
+  });
+}
+
 /** Id cursor: the last row's id; rows after it have smaller ids. */
 function idCursor(cursor: string | undefined): number | undefined {
   const id = cursor && /^\d{1,15}$/.test(cursor) ? Number.parseInt(cursor, 10) : undefined;
@@ -266,6 +280,7 @@ function withApprovalContext<T extends PendingCall>(db: Db, config: Config, rows
       findRoutine(db, stringField(args, "name")?.trim() ?? "");
     return {
       ...row,
+      title: sessionTitle(db, row.sessionKey),
       tainted,
       note: replaced
         ? `This replaces the routine ${replaced.name} you have now: ${clip(replaced.instruction, 300)}`
@@ -336,7 +351,7 @@ export function getToolCallPage(db: Db, limit: number, filter: ToolCallFilter, c
     flags: SUSPICION_FLAGS.filter((flag) => row.flags.split(" ").includes(flag)),
     durationMs: row.duration_ms,
   }));
-  return page(rows, limit, (row) => String(row.id));
+  return page(withTitles(db, rows), limit, (row) => String(row.id));
 }
 
 export function listApprovals(db: Db, config: Config, limit = 100, pendingOnly = false): ApprovalRow[] {
@@ -384,7 +399,7 @@ export function listSchedules(db: Db, config: Config): SchedulesResponse {
   return {
     managed: managedRoutines(config),
     routines,
-    timers,
+    timers: withTitles(db, timers),
     eventSources: [...new Set(["email", "plugin", ...webhooks, ...seen])].filter(canTrigger),
   };
 }
@@ -573,7 +588,7 @@ export function getSecretsView(config: Config, db: Db, broker?: SecretBroker): S
     onePassword: broker?.onePassword ?? false,
     catalog,
     error,
-    audit: listSecretAccess(db, 100),
+    audit: withTitles(db, listSecretAccess(db, 100)),
     vault: listVault(db).map((entry) => ({
       name: entry.name,
       kind: entry.kind,
@@ -612,7 +627,7 @@ export function listEvents(
       : []),
   ];
   const rows = db
-    .query<EventRow, (string | number)[]>(
+    .query<Omit<EventRow, "title">, (string | number)[]>(
       `SELECT id, source, source_id AS sourceId, session_key AS sessionKey, ${shown} AS status, attempts,
             max_attempts AS maxAttempts, last_error AS lastError, created_at AS createdAt,
             updated_at AS updatedAt, substr(payload, 1, 1200) AS payload
@@ -624,7 +639,7 @@ export function listEvents(
       ...(q !== undefined && text !== undefined ? [anywhereInJson(q), text, text, text] : []),
       limit + 1,
     );
-  return page(rows, limit, (row) => String(row.id));
+  return page(withTitles(db, rows), limit, (row) => String(row.id));
 }
 
 export function listOutbox(db: Db, limit = 100, cursor?: string, search?: string): Page<OutboxRow> {

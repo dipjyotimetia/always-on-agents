@@ -1,23 +1,35 @@
 import { useState, type ButtonHTMLAttributes, type ReactNode } from "react";
-import { label, prettyJson, tone, type Tone } from "../lib/format.js";
+import { eventStatus, label, outcomeWord, prettyJson, tone, type Tone } from "../lib/format.js";
+import { HelpTip } from "./HelpTip.js";
 
-/** Small building blocks: Badge, Button, Panel, Stat, Tabs, EmptyState, Skeleton, KeyValue, JsonBlock, Disclosure. */
+/** Small building blocks: Badge, Button, Panel, Tabs, EmptyState, Skeleton, KeyValue, JsonBlock, Disclosure. */
 
-export function Badge({ children, tone: given }: { children: ReactNode; tone?: Tone }) {
-  return <span className={`badge badge-${given ?? "neutral"}`}>{children}</span>;
+/** For an exception that has to be noticed. A normal state is plain text. */
+export function Badge({ children, tone: given }: { children: ReactNode; tone: Exclude<Tone, "neutral"> }) {
+  return <span className={`badge badge-${given}`}>{children}</span>;
 }
 
-/** How many wait, beside a title. */
-export function Count({ children }: { children: number }) {
-  return <span className="count">{children}</span>;
+/** A state in words: a badge when it needs a look, and plain text otherwise. */
+export function State({ tone: given, children }: { tone: Tone; children: ReactNode }) {
+  return given === "neutral" ? children : <Badge tone={given}>{children}</Badge>;
 }
 
-/** A status word with the tone its meaning implies. */
-export function StatusBadge({ status, tone: given }: { status: string | null | undefined; tone?: Tone }) {
-  return <Badge tone={given ?? tone(status)}>{label(status)}</Badge>;
+/** The word of a status, with the tone its meaning implies. */
+export function Status({ status }: { status: string }) {
+  return <State tone={tone(status)}>{label(status)}</State>;
 }
 
-export type ButtonVariant = "default" | "primary" | "danger" | "warn" | "ok" | "ghost";
+/** How a run ended. */
+export function Outcome({ outcome }: { outcome: string }) {
+  return <State tone={tone(outcome)}>{outcomeWord(outcome)}</State>;
+}
+
+/** What became of an inbox event. Only one that gave up, or is between two tries, is a badge. */
+export function EventStatus({ status }: { status: string }) {
+  return <State tone={status === "failed" ? "warn" : tone(status)}>{eventStatus(status)}</State>;
+}
+
+type ButtonVariant = "default" | "primary" | "danger" | "ghost";
 
 export function Button({
   variant = "default",
@@ -40,15 +52,23 @@ export function Button({
   );
 }
 
+/**
+ * `title` can be left out where the screen's own title already says it; `label` then names the region.
+ * `help` is what only some people need to know, behind a "?" beside the title.
+ */
 export function Panel({
   title,
+  label: name,
+  help,
   actions,
   children,
   flush,
   plain,
   id,
 }: {
-  title: ReactNode;
+  title?: string;
+  label?: string;
+  help?: ReactNode;
   actions?: ReactNode;
   children: ReactNode;
   flush?: boolean;
@@ -57,48 +77,26 @@ export function Panel({
   id?: string;
 }) {
   return (
-    <section id={id} className={plain ? "panel panel-plain" : "panel"} aria-labelledby={id ? `${id}-title` : undefined}>
-      <header className="panel-head">
-        <h2 id={id ? `${id}-title` : undefined}>{title}</h2>
-        {actions ? <div className="panel-actions">{actions}</div> : null}
-      </header>
+    <section
+      id={id}
+      className={plain ? "panel panel-plain" : "panel"}
+      aria-labelledby={id && title ? `${id}-title` : undefined}
+      aria-label={name}
+    >
+      {title || actions ? (
+        <header className="panel-head">
+          {title ? (
+            <div className="panel-title">
+              <h2 id={id ? `${id}-title` : undefined}>{title}</h2>
+              {help ? <HelpTip about={title}>{help}</HelpTip> : null}
+            </div>
+          ) : null}
+          {actions ? <div className="panel-actions">{actions}</div> : null}
+        </header>
+      ) : null}
       <div className={flush ? "panel-body flush" : "panel-body"}>{children}</div>
     </section>
   );
-}
-
-export function Stat({
-  label: name,
-  value,
-  note,
-  attention,
-  href,
-}: {
-  label: string;
-  value: ReactNode;
-  note?: ReactNode;
-  attention?: boolean;
-  href?: string;
-}) {
-  const body = (
-    <>
-      <span className="stat-label">{name}</span>
-      <span className="stat-value">{value}</span>
-      {note === undefined ? null : <span className="stat-note">{note}</span>}
-    </>
-  );
-  const className = attention ? "stat stat-attn" : "stat";
-  return href ? (
-    <a className={`${className} stat-link`} href={href}>
-      {body}
-    </a>
-  ) : (
-    <div className={className}>{body}</div>
-  );
-}
-
-export function Stats({ children }: { children: ReactNode }) {
-  return <div className="stats">{children}</div>;
 }
 
 export function Tabs<T extends string | number>({
@@ -138,13 +136,34 @@ export function EmptyState({ children, action }: { children: ReactNode; action?:
   );
 }
 
-export function Skeleton({ lines = 3, block }: { lines?: number; block?: boolean }) {
+/** Rows in the place of a list, a table or facts that are being read, inside a panel that is already there. */
+export function Skeleton({ lines = 3 }: { lines?: number }) {
   return (
-    <div className={block ? "skeleton skeleton-block" : "skeleton"} aria-busy="true">
+    <div className="skeleton" aria-busy="true">
       <span className="sr-only">Loading</span>
       {Array.from({ length: lines }, (_, index) => `line-${index}`).map((key) => (
         <span key={key} className="skeleton-line" />
       ))}
+    </div>
+  );
+}
+
+/** A whole screen that is being read: one panel, or a list beside its detail. The same one shows until the data is there. */
+export function ScreenSkeleton({ split }: { split?: boolean }) {
+  if (!split)
+    return (
+      <div className="panel">
+        <Skeleton lines={8} />
+      </div>
+    );
+  return (
+    <div className="split" data-detail="false">
+      <div className="panel split-list">
+        <Skeleton lines={8} />
+      </div>
+      <div className="panel split-detail">
+        <Skeleton lines={8} />
+      </div>
     </div>
   );
 }
@@ -192,8 +211,4 @@ export function Disclosure({
       {opened ? <div className="disclosure-body">{children}</div> : null}
     </details>
   );
-}
-
-export function Hint({ children }: { children: ReactNode }) {
-  return <span className="hint">{children}</span>;
 }

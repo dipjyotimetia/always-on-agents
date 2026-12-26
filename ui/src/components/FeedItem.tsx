@@ -1,46 +1,24 @@
 import { memo, useMemo, type ReactNode } from "react";
 import type { LiveEvent } from "../../../src/http/ui/types.js";
-import { clock, plural, tokens } from "../lib/format.js";
-import { bool, num, str, strings } from "../lib/guards.js";
-import { isErrorEvent, toolStarts } from "../lib/live-reducer.js";
+import { clock } from "../lib/format.js";
+import { bool, str, strings } from "../lib/guards.js";
+import { toolStarts } from "../lib/live-reducer.js";
+import { useSessionName } from "../lib/queries.js";
 import { sessionHref } from "../lib/route.js";
-import { Badge, Disclosure, EmptyState, JsonBlock, StatusBadge } from "./primitives.js";
+import { Badge, Disclosure, EmptyState, JsonBlock, Outcome } from "./primitives.js";
 
-function kindOf(event: LiveEvent): { kind: string; label: string } {
-  if (isErrorEvent(event)) return { kind: "err", label: "error" };
-  switch (event.type) {
-    case "run.start":
-      return { kind: "start", label: "start" };
-    case "run.end":
-      return { kind: "end", label: "done" };
-    case "tool.start":
-    case "tool.end":
-      return { kind: "tool", label: "tool" };
-    case "text":
-      return { kind: "text", label: "text" };
-    default:
-      return { kind: "meta", label: "info" };
-  }
-}
-
-function body(event: LiveEvent, start: LiveEvent | undefined, showSession: boolean): ReactNode {
+function body(event: LiveEvent, start: LiveEvent | undefined, conversation: string): ReactNode {
   const { data } = event;
   switch (event.type) {
     case "run.start": {
       const sources = strings(data["sources"]);
       return (
         <p>
-          <b>Run started</b>
-          {showSession ? (
-            <>
-              {" "}
-              for{" "}
-              <a className="mono" href={sessionHref(event.sessionKey)}>
-                {event.sessionKey}
-              </a>
-            </>
-          ) : null}
-          {sources.length ? <span className="meta"> · {sources.join(", ")}</span> : null}
+          <b>Run started</b> in{" "}
+          <a className="wrap" href={sessionHref(event.sessionKey)}>
+            {conversation}
+          </a>
+          {sources.length ? <span className="meta"> by {sources.join(", ")}</span> : null}
         </p>
       );
     }
@@ -49,10 +27,9 @@ function body(event: LiveEvent, start: LiveEvent | undefined, showSession: boole
       return (
         <>
           <p>
-            <b>Run finished</b> <StatusBadge status={str(data, "outcome") ?? "done"} />
+            <b>Run ended</b>{" "}
             <span className="meta">
-              {" "}
-              · {plural(num(data, "turns") ?? 0, "turn")} · {tokens(num(data, "tokens"))} tokens
+              <Outcome outcome={str(data, "outcome") ?? "done"} />
             </span>
           </p>
           {detail && detail !== "{}" ? (
@@ -76,7 +53,7 @@ function body(event: LiveEvent, start: LiveEvent | undefined, showSession: boole
         <Disclosure
           summary={
             <>
-              <span className="mono">{str(data, "name") ?? "tool"}</span> <Badge tone="info">running</Badge>
+              <span className="mono">{str(data, "name") ?? "tool"}</span> <span className="meta">running</span>
             </>
           }
         >
@@ -91,11 +68,7 @@ function body(event: LiveEvent, start: LiveEvent | undefined, showSession: boole
           summary={
             <>
               <span className="mono">{str(data, "name") ?? "tool"}</span>{" "}
-              {deferred ? (
-                <Badge tone="warn">needs approval</Badge>
-              ) : (
-                <Badge tone={ok ? "ok" : "bad"}>{ok ? "ok" : "failed"}</Badge>
-              )}
+              {deferred ? <Badge tone="warn">needs approval</Badge> : ok ? null : <Badge tone="bad">failed</Badge>}
             </>
           }
         >
@@ -116,30 +89,25 @@ function body(event: LiveEvent, start: LiveEvent | undefined, showSession: boole
 }
 
 /**
- * One line of the live feed. Subagent work is indented by depth and names its
- * agent. Events never change, so a line renders once however fast the feed grows.
+ * One line of the live feed. Subagent work is indented and names its agent. Events never change, so a line renders once however fast the feed grows.
  */
 const FeedItem = memo(function Item({
   event,
   start,
-  showSession = true,
+  conversation,
 }: {
   event: LiveEvent;
   start: LiveEvent | undefined;
-  showSession?: boolean;
+  conversation: string;
 }) {
-  const { kind, label } = kindOf(event);
   const who =
     event.depth > 0 ? `↳ ${event.agent ?? "subagent"}` : event.agent && event.agent !== "main" ? event.agent : "";
-  const depth = Math.min(event.depth, 3);
   return (
-    <li className={`feed-item feed-${kind} depth-${depth}`}>
+    <li className={event.depth > 0 ? "feed-item feed-sub" : "feed-item"}>
       <time dateTime={event.at}>{clock(event.at)}</time>
-      <span className="feed-dot" aria-hidden="true" />
-      <span className="sr-only">{label}</span>
       <div className="feed-line">
         {who ? <p className="meta">{who}</p> : null}
-        {body(event, start, showSession)}
+        {body(event, start, conversation)}
       </div>
     </li>
   );
@@ -148,26 +116,19 @@ const FeedItem = memo(function Item({
 export function Feed({
   events,
   feed,
-  showSession,
   empty,
 }: {
   events: readonly LiveEvent[];
   feed: readonly LiveEvent[];
-  showSession?: boolean;
-  empty?: ReactNode;
+  empty: ReactNode;
 }) {
+  const name = useSessionName();
   const startOf = useMemo(() => toolStarts(feed), [feed]);
-  if (events.length === 0)
-    return <EmptyState>{empty ?? "Live activity appears here while the agent works."}</EmptyState>;
+  if (events.length === 0) return <EmptyState>{empty}</EmptyState>;
   return (
     <ol className="feed" aria-live="off">
       {events.map((event) => (
-        <FeedItem
-          key={event.seq}
-          event={event}
-          start={startOf(event)}
-          {...(showSession === undefined ? {} : { showSession })}
-        />
+        <FeedItem key={event.seq} event={event} start={startOf(event)} conversation={name(event.sessionKey)} />
       ))}
     </ol>
   );

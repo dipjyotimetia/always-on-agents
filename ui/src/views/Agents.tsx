@@ -3,36 +3,30 @@ import { api } from "../../../src/http/ui/contract.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
 import { QueryView } from "../components/ErrorState.js";
 import { IconAlert } from "../components/icons.js";
-import { Badge, Button, Count, Disclosure, EmptyState, Panel, Skeleton } from "../components/primitives.js";
+import { Badge, Button, Disclosure, EmptyState, KeyValue, Panel, ScreenSkeleton } from "../components/primitives.js";
 import { call } from "../lib/api.js";
 import { keys, useAction, useCatalog } from "../lib/queries.js";
 
 function AgentCard({ agent }: { agent: Agent }) {
   return (
     <article className="card">
-      <div className="card-head">
-        <b>{agent.name}</b>
-        {agent.model ? <Badge tone="info">{agent.model}</Badge> : null}
-        {agent.maxTurns ? <Badge>{agent.maxTurns} turns</Badge> : null}
-      </div>
+      <h3>{agent.name}</h3>
       <p className="muted">{agent.description}</p>
-      {agent.tools ? (
-        <p className="chips">
-          {agent.tools.map((tool) => (
-            <Badge key={tool}>{tool}</Badge>
-          ))}
-        </p>
-      ) : (
-        <p className="muted small">All tools</p>
-      )}
-      <Disclosure summary="Prompt">
+      <Disclosure summary="Prompt and tools">
+        <KeyValue
+          items={[
+            ...(agent.model ? [{ term: "Model", value: agent.model, mono: true }] : []),
+            { term: "Tools", value: agent.tools ? agent.tools.join(", ") : "all", mono: Boolean(agent.tools) },
+            ...(agent.maxTurns ? [{ term: "Most turns", value: agent.maxTurns }] : []),
+          ]}
+        />
         <pre className="code">{agent.prompt}</pre>
       </Disclosure>
     </article>
   );
 }
 
-function Skill({ skill, pending }: { skill: SkillCard; pending?: PendingSkillCard }) {
+function Skill({ skill, pending, only }: { skill: SkillCard; pending?: PendingSkillCard; only?: boolean }) {
   const confirm = useConfirm();
   const install = useAction({
     run: () =>
@@ -58,24 +52,23 @@ function Skill({ skill, pending }: { skill: SkillCard; pending?: PendingSkillCar
       reject.mutate(undefined);
   };
   return (
-    <article className={pending ? "card card-attn" : "card"}>
+    <article className="card">
       <div className="card-head">
-        <b>{skill.name}</b>
-        {pending ? <Badge tone="warn">proposed by agent</Badge> : null}
+        <h3>{skill.name}</h3>
         {pending?.replaces ? <Badge tone="warn">replaces the installed one</Badge> : null}
-        {pending?.untrusted ? <Badge tone="bad">after reading untrusted content</Badge> : null}
+        {pending?.untrusted ? <Badge tone="bad">written after reading untrusted content</Badge> : null}
       </div>
       <p className="muted">{skill.description}</p>
-      <Disclosure summary="SKILL.md" open={Boolean(pending)}>
+      <Disclosure summary="Instructions" open={Boolean(pending)}>
         <pre className="code">{skill.content}</pre>
       </Disclosure>
       {pending ? (
         <div className="actions">
-          <Button variant="primary" disabled={busy} onClick={() => install.mutate(undefined)}>
-            Install
+          <Button variant={only ? "primary" : "default"} disabled={busy} onClick={() => install.mutate(undefined)}>
+            Install skill
           </Button>
           <Button variant="danger" disabled={busy} onClick={() => void askReject()}>
-            Reject
+            Reject skill
           </Button>
         </div>
       ) : null}
@@ -86,7 +79,7 @@ function Skill({ skill, pending }: { skill: SkillCard; pending?: PendingSkillCar
 export function Agents() {
   const catalog = useCatalog();
   return (
-    <QueryView query={catalog} skeleton={<Skeleton lines={8} />}>
+    <QueryView query={catalog} skeleton={<ScreenSkeleton />}>
       {(data) => (
         <div className="grid">
           {data.problems.length ? (
@@ -103,15 +96,20 @@ export function Agents() {
             </div>
           ) : null}
           {data.pendingSkills.length ? (
-            <Panel title="Skills waiting for review" actions={<Count>{data.pendingSkills.length}</Count>} plain>
+            <Panel title="Skills the agent proposes" plain>
               <div className="cards">
                 {data.pendingSkills.map((skill) => (
-                  <Skill key={`${skill.name} ${skill.version}`} skill={skill} pending={skill} />
+                  <Skill
+                    key={`${skill.name} ${skill.version}`}
+                    skill={skill}
+                    pending={skill}
+                    only={data.pendingSkills.length === 1}
+                  />
                 ))}
               </div>
             </Panel>
           ) : null}
-          <Panel plain title="Agents" actions={<span className="hint mono">DATA_DIR/agents/*.md</span>}>
+          <Panel plain title="Agents" help="One markdown file for each, in DATA_DIR/agents.">
             {data.agents.length ? (
               <div className="cards">
                 {data.agents.map((agent) => (
@@ -119,14 +117,10 @@ export function Agents() {
                 ))}
               </div>
             ) : (
-              <EmptyState>No custom agents. Add markdown files to DATA_DIR/agents.</EmptyState>
+              <EmptyState>No agents of your own yet.</EmptyState>
             )}
           </Panel>
-          <Panel
-            plain
-            title="Skills"
-            actions={<span className="hint mono">DATA_DIR/skills/&lt;name&gt;/SKILL.md</span>}
-          >
+          <Panel plain title="Skills" help="One folder for each, with a SKILL.md, in DATA_DIR/skills.">
             {data.skills.length ? (
               <div className="cards">
                 {data.skills.map((skill) => (
@@ -134,7 +128,7 @@ export function Agents() {
                 ))}
               </div>
             ) : (
-              <EmptyState>No skills installed. Skills the agent proposes wait above for your review.</EmptyState>
+              <EmptyState>No skills yet.</EmptyState>
             )}
           </Panel>
         </div>

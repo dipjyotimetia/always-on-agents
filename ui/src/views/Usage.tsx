@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import type { UsageResponse, UsageRow, WalletView } from "../../../src/http/ui/types.js";
 import { api } from "../../../src/http/ui/contract.js";
 import { Ago } from "../components/Ago.js";
@@ -6,14 +6,18 @@ import { BarChart, type Bar } from "../components/BarChart.js";
 import { DataTable } from "../components/DataTable.js";
 import { QueryView } from "../components/ErrorState.js";
 import { FormProblem } from "../components/FormProblem.js";
-import { Button, Panel, Skeleton, Stat, Stats, StatusBadge, Tabs } from "../components/primitives.js";
+import { Field } from "../components/form.js";
+import { LimitMeter } from "../components/Meter.js";
+import { Button, Panel, ScreenSkeleton, Tabs } from "../components/primitives.js";
 import { call } from "../lib/api.js";
 import { clearDeposit, depositKey, readDeposit, subscribeDrafts, writeDeposit } from "../lib/drafts.js";
 import { count, ledgerWord, tokens, usd, usdExact } from "../lib/format.js";
 import { serverNow } from "../lib/server-time.js";
-import { keys, useAction, useUsage, useWallet } from "../lib/queries.js";
+import { keys, useAction, useDashboard, useUsage, useWallet } from "../lib/queries.js";
+import type { ViewProps } from "../lib/route.js";
+import { useChoice } from "../lib/use-route.js";
 
-const RANGES = [7, 14, 30, 90] as const;
+const RANGES = ["7", "14", "30", "90"] as const;
 type Range = (typeof RANGES)[number];
 
 type AgentTotals = { agent: string; runs: number; tokensIn: number; tokensOut: number; costUsd: number };
@@ -35,7 +39,7 @@ function spendBars(rows: readonly UsageRow[], days: number): Bar[] {
     const value = byDay.get(day) ?? 0;
     return {
       key: day,
-      label: days > 14 ? shortDay(day) : day.slice(8),
+      label: days > 14 ? shortDay(day) : String(Number(day.slice(8))),
       value,
       title: `${usd(value)} on ${shortDay(day)}`,
     };
@@ -77,8 +81,7 @@ function FundForm() {
           if (amount.trim()) fund.mutate(undefined);
         }}
       >
-        <label className="field">
-          <span>Amount (USD)</span>
+        <Field label="Amount in USD">
           <input
             inputMode="decimal"
             placeholder="5.00"
@@ -86,11 +89,10 @@ function FundForm() {
             value={amount}
             onChange={(event) => writeDeposit({ amount: event.target.value })}
           />
-        </label>
-        <label className="field field-grow">
-          <span>Note</span>
-          <input placeholder="optional" value={note} onChange={(event) => writeDeposit({ note: event.target.value })} />
-        </label>
+        </Field>
+        <Field label="Note (optional)">
+          <input value={note} onChange={(event) => writeDeposit({ note: event.target.value })} />
+        </Field>
         <Button type="submit" variant="primary" disabled={fund.isPending}>
           Add funds
         </Button>
@@ -104,129 +106,97 @@ function WalletPanel({ wallet }: { wallet: WalletView }) {
   return (
     <Panel
       title="Spend wallet"
-      actions={
-        <span className="hint">
-          {wallet.open
-            ? "A run reserves MAX_BUDGET_USD_PER_RUN, then charges the estimate"
-            : "Not funded. Daily run and token caps still apply"}
-        </span>
-      }
+      help="Once it has money, each run reserves MAX_BUDGET_USD_PER_RUN from it and is then charged its estimated cost. With too little left, no run starts."
     >
-      <FundForm />
-      <DataTable
-        rows={wallet.entries}
-        rowKey={(row) => row.id}
-        empty="No ledger entries yet."
-        columns={[
-          { header: "When", className: "nowrap muted", render: (row) => <Ago at={row.createdAt} /> },
-          {
-            header: "What",
-            render: (row) => (
-              <StatusBadge status={ledgerWord(row.kind)} tone={row.kind === "fund" ? "ok" : "neutral"} />
-            ),
-          },
-          { header: "USD", num: true, render: (row) => usdExact(row.amountUsd) },
-          { header: "Reason", className: "wrap", render: (row) => row.reason || "—" },
-        ]}
-      />
+      <div className="stack-large">
+        <p>
+          {wallet.open
+            ? `${usdExact(wallet.availableUsd)} left${wallet.heldUsd > 0 ? `, and ${usdExact(wallet.heldUsd)} reserved for runs at work` : ""}.`
+            : "Not in use. The daily limits on runs and tokens still hold."}
+        </p>
+        <FundForm />
+        {wallet.entries.length ? (
+          <DataTable
+            rows={wallet.entries}
+            rowKey={(row) => row.id}
+            columns={[
+              { header: "What", render: (row) => ledgerWord(row.kind) },
+              { header: "USD", num: true, render: (row) => usdExact(row.amountUsd) },
+              { header: "Reason", className: "wrap", render: (row) => row.reason },
+              { header: "When", className: "nowrap muted", render: (row) => <Ago at={row.createdAt} /> },
+            ]}
+          />
+        ) : null}
+      </div>
     </Panel>
   );
 }
 
-function UsageBody({
-  usage,
-  wallet,
-  days,
-}: {
-  usage: UsageResponse;
-  wallet: ReturnType<typeof useWallet>;
-  days: Range;
-}) {
-  const view = wallet.data;
-  const bars = spendBars(usage.rows, days);
-  const peak = bars.reduce<Bar | undefined>((top, bar) => (bar.value > (top?.value ?? 0) ? bar : top), undefined);
+/** How much of what a day allows is used. */
+function Today() {
+  const metrics = useDashboard().data?.metrics;
+  if (!metrics) return null;
+  return (
+    <Panel title="Today" help="Days start at midnight UTC. At a limit, work waits for the next day.">
+      <div className="form-row">
+        <LimitMeter label="Runs" used={metrics.runsToday} limit={metrics.runsLimit} format={count} />
+        <LimitMeter label="Tokens" used={metrics.tokensToday} limit={metrics.tokensLimit} format={tokens} />
+      </div>
+    </Panel>
+  );
+}
+
+function UsageBody({ usage, days }: { usage: UsageResponse; days: number }) {
   return (
     <>
-      <Stats>
-        <Stat label="Estimated spend" value={usd(usage.totals.costUsd)} note={`last ${days} days`} />
-        <Stat label="Runs" value={count(usage.totals.runs)} />
-        <Stat label="Input tokens" value={tokens(usage.totals.tokensIn)} />
-        <Stat label="Output tokens" value={tokens(usage.totals.tokensOut)} />
-        <Stat
-          label="Wallet available"
-          value={view ? (view.open ? usdExact(view.availableUsd) : "Off") : wallet.isError ? "Unknown" : "…"}
-        />
-        <Stat label="Wallet held" value={view?.open ? usdExact(view.heldUsd) : "—"} />
-      </Stats>
-      <Panel title="Spend per day" actions={peak ? <span className="hint">Most: {peak.title}</span> : null}>
-        <BarChart bars={bars} label={`Estimated spend per day, last ${days} days`} />
-        <p className="hint-block">
-          Days start at midnight UTC. Estimates use each model’s list price, which DATA_DIR/pricing.json can override,
-          or the cost the Agent SDK reports.
-        </p>
+      <Panel
+        title="Estimated spend"
+        help="From each model's list price, which DATA_DIR/pricing.json can override, or the cost the Agent SDK reports. Days start at midnight UTC."
+      >
+        <p className="headline">{usd(usage.totals.costUsd)}</p>
+        <BarChart bars={spendBars(usage.rows, days)} label={`Estimated spend per day, last ${days} days`} />
       </Panel>
-      <div className="grid cols-even">
-        <Panel title="By agent" flush>
-          <DataTable
-            rows={byAgent(usage.rows)}
-            rowKey={(row) => row.agent}
-            empty="No runs in this window."
-            columns={[
-              { header: "Agent", className: "mono wrap", render: (row) => row.agent },
-              { header: "Runs", num: true, render: (row) => count(row.runs) },
-              { header: "Input", num: true, render: (row) => tokens(row.tokensIn) },
-              { header: "Output", num: true, render: (row) => tokens(row.tokensOut) },
-              { header: "Cost", num: true, render: (row) => usd(row.costUsd) },
-            ]}
-          />
-        </Panel>
-        <Panel title="Per day" flush>
-          <DataTable
-            rows={usage.rows}
-            rowKey={(row) => `${row.day}:${row.agent}`}
-            empty="No runs in this window."
-            columns={[
-              { header: "Day", className: "mono nowrap", render: (row) => row.day },
-              { header: "Agent", className: "mono wrap", render: (row) => row.agent },
-              { header: "Runs", num: true, render: (row) => count(row.runs) },
-              { header: "Tokens", num: true, render: (row) => tokens(row.tokensIn + row.tokensOut) },
-              { header: "Cost", num: true, render: (row) => usd(row.costUsd) },
-            ]}
-          />
-        </Panel>
-      </div>
+      <Panel title="By agent" flush>
+        <DataTable
+          rows={byAgent(usage.rows)}
+          rowKey={(row) => row.agent}
+          empty="No runs in this time."
+          columns={[
+            { header: "Agent", className: "mono wrap", render: (row) => row.agent },
+            { header: "Runs", num: true, render: (row) => count(row.runs) },
+            { header: "Input tokens", num: true, render: (row) => tokens(row.tokensIn) },
+            { header: "Output tokens", num: true, render: (row) => tokens(row.tokensOut) },
+            { header: "Spend", num: true, render: (row) => usd(row.costUsd) },
+          ]}
+        />
+      </Panel>
     </>
   );
 }
 
-export function Usage() {
-  const [days, setDays] = useState<Range>(14);
+export function Usage({ route }: ViewProps) {
+  const [range, setRange] = useChoice(route, "days", RANGES, "14");
+  const days = Number(range);
   const usage = useUsage(days);
   const wallet = useWallet();
+  const dashboard = useDashboard();
+  // All of it at once: a panel that came later would push the others down.
+  if (usage.isPending || wallet.isPending || dashboard.isPending) return <ScreenSkeleton />;
   return (
     <div className="grid">
-      {/* Outside the query: a new range loads anew, and its button would lose the keyboard's focus. */}
+      <Today />
       <div className="view-tabs">
         <Tabs<Range>
           label="Range"
-          value={days}
-          onChange={setDays}
+          value={range}
+          onChange={setRange}
           options={RANGES.map((value) => ({ value, label: `${value} days` }))}
         />
       </div>
-      <QueryView
-        query={usage}
-        skeleton={
-          <>
-            <Skeleton lines={2} block />
-            <Skeleton lines={6} />
-          </>
-        }
-      >
-        {(data) => <UsageBody usage={data} wallet={wallet} days={days} />}
+      <QueryView query={usage} skeleton={null}>
+        {(data) => <UsageBody usage={data} days={days} />}
       </QueryView>
-      {/* Outside the range's query, so that it stays while another range loads. */}
-      <QueryView query={wallet} skeleton={<Skeleton lines={4} block />}>
+      <QueryView query={wallet} skeleton={null}>
         {(data) => <WalletPanel wallet={data} />}
       </QueryView>
     </div>
