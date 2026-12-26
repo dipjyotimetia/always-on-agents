@@ -833,7 +833,9 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await page.getByRole("button", { name: "Add a condition" }).click();
   await page.getByLabel("Field", { exact: true }).fill("status");
   await page.getByLabel("Value", { exact: true }).fill("failed");
-  await page.getByRole("textbox", { name: "Instruction" }).fill("Find out why the build failed and tell me in two lines.");
+  await page
+    .getByRole("textbox", { name: "Instruction" })
+    .fill("Find out why the build failed and tell me in two lines.");
   await shot(page, "action-routine-form", true);
   await page.getByRole("button", { name: "Create routine" }).click();
   await toast("Saved build-watch");
