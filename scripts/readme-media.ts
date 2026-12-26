@@ -597,7 +597,7 @@ async function open(
   const page = await context.newPage();
   await page.goto(`${stage.base}/ui#/overview`);
   await page.getByLabel("Password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Unlock" }).click();
+  await page.getByRole("button", { name: "Sign in" }).click();
   await page.locator(".shell").waitFor({ timeout: 10_000 });
   await page.goto(`${stage.base}/ui#/${options.route ?? "overview"}`);
   await settle(page);
@@ -614,12 +614,13 @@ const scenes: Record<string, (stage: Stage) => Promise<void>> = {
     const recorder = new Recorder(page);
     await recorder.start();
     await pause(500);
-    await press(page, page.getByRole("button", { name: "New" }));
+    await press(page, page.getByRole("button", { name: "New conversation" }));
     await press(page, page.locator("#composer"));
     await page.locator("#composer").pressSequentially(INVOICE_ASK, { delay: 26 });
     await pause(300);
     await page.locator("#composer").press("Control+Enter");
-    const card = page.locator(".approval-pending", { hasText: "billing@acme.example" }).first();
+    // The newest call that waits opens by itself.
+    const card = page.locator(".rows > li", { hasText: "billing@acme.example" }).first();
     await page.waitForURL(/#\/sessions\/ui%3A/, { timeout: 8_000 });
     await pause(3_800);
     await press(page, page.getByRole("link", { name: /Approvals/ }).first());
@@ -636,7 +637,7 @@ const scenes: Record<string, (stage: Stage) => Promise<void>> = {
   /** Three subagents at once in the live feed. */
   async live(stage) {
     const page = await open(stage, { theme: "dark", route: "live" });
-    await page.getByRole("button", { name: "Clear" }).click();
+    await page.getByRole("button", { name: "Clear activity" }).click();
     await addPointer(page, false);
     const recorder = new Recorder(page);
     await recorder.start();
@@ -663,11 +664,12 @@ const scenes: Record<string, (stage: Stage) => Promise<void>> = {
     await pause(1_200);
     await press(page, page.locator(".mobile-nav").getByRole("link", { name: /Approvals/ }), true);
     await pause(1_300);
-    await press(
-      page,
-      page.locator(".approval-pending", { hasText: "restic forget" }).getByRole("button", { name: "Approve" }),
-      true,
-    );
+    const row = page.locator(".rows > li", { hasText: "restic forget" });
+    if ((await row.locator(".row-cover").getAttribute("aria-expanded")) !== "true") {
+      await press(page, row.locator(".row-cover"), true);
+      await pause(1_300);
+    }
+    await press(page, row.getByRole("button", { name: "Approve" }), true);
     await page.locator(".toast", { hasText: "Approved" }).first().waitFor({ timeout: 8_000 });
     await pause(1_500);
     await press(page, page.locator(".mobile-nav").getByRole("link", { name: /Live/ }), true);
@@ -742,7 +744,7 @@ const scenes: Record<string, (stage: Stage) => Promise<void>> = {
     await pause(2_200);
     await press(page, page.getByRole("button", { name: "Restore drafts/acme-letter.md" }));
     await pause(1_300);
-    await press(page, page.getByRole("dialog").getByRole("button", { name: "Restore", exact: true }));
+    await press(page, page.getByRole("dialog").getByRole("button", { name: "Restore file" }));
     await page.locator(".toast", { hasText: "Restored" }).first().waitFor({ timeout: 8_000 });
     await pause(2_200);
     await recorder.stop();
@@ -759,12 +761,12 @@ const scenes: Record<string, (stage: Stage) => Promise<void>> = {
     const recorder = new Recorder(page);
     await recorder.start();
     await pause(900);
-    await press(page, page.getByRole("button", { name: "Add", exact: true }));
+    await press(page, page.getByRole("button", { name: "Add webhook" }));
     await page.getByRole("combobox", { name: /^Service/ }).selectOption("gitlab");
     await pause(500);
-    await press(page, page.getByLabel(/^Events/));
-    await page.getByLabel(/^Events/).pressSequentially("pipeline, issue.open", { delay: 45 });
-    await press(page, page.getByRole("button", { name: "Add webhook" }));
+    await press(page, page.getByRole("textbox", { name: /^Events/ }));
+    await page.getByRole("textbox", { name: /^Events/ }).pressSequentially("pipeline, issue.open", { delay: 45 });
+    await press(page, page.getByRole("region", { name: "New webhook" }).getByRole("button", { name: "Add webhook" }));
     await page.locator(".secret-once").waitFor({ timeout: 8_000 });
     await pause(2_600);
     await press(page, page.getByRole("link", { name: /New routine for these events/ }));
@@ -814,7 +816,7 @@ const scenes: Record<string, (stage: Stage) => Promise<void>> = {
         await page.goto(`${stage.base}/ui#/${route}`);
         await settle(page);
         if (route === "models") {
-          await page.getByRole("button", { name: "Sign in with OpenRouter" }).click();
+          await page.getByRole("button", { name: "Sign in with OpenRouter", exact: true }).click();
           await page.getByRole("link", { name: "Open the sign-in page" }).waitFor({ timeout: 4_000 });
         }
         await still(page, `${route.split("/")[0]}-${theme}`);

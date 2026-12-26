@@ -11,7 +11,7 @@ import { Copy } from "../components/Copy.js";
 import { DataTable } from "../components/DataTable.js";
 import { LoadMore, QueryView } from "../components/ErrorState.js";
 import { Field } from "../components/form.js";
-import { Badge, Button, Disclosure, Panel, Skeleton, Tabs } from "../components/primitives.js";
+import { Badge, Button, Disclosure, Panel, Skeleton, State, Tabs } from "../components/primitives.js";
 import { call } from "../lib/api.js";
 import { actorName, auditWords, FLAG_WORDS, OUTCOMES, SHOW_LABELS } from "../lib/audit.js";
 import { dur, plural } from "../lib/format.js";
@@ -48,13 +48,11 @@ function Check() {
     onSuccess: setResult,
   });
   return (
-    <Panel title="Is it intact?">
+    <Panel
+      title="Check for changed entries"
+      help="Each entry is sealed with the one before it, so a changed or removed entry shows here. Someone who can write to the database could rebuild the whole log; to catch that, keep the latest seal somewhere else and check against it later."
+    >
       <div className="stack-large">
-        <p className="hint-block">
-          Each entry is sealed with the one before it, so a changed or removed entry shows here. Someone who can write
-          to the database could rebuild the whole log; to catch that, keep the latest seal somewhere else and check
-          against it later.
-        </p>
         <form
           className="form"
           onSubmit={(event) => {
@@ -97,7 +95,7 @@ function ToolCalls({ show, setShow }: { show: ToolCallShow; setShow(show: ToolCa
   const calls = useToolCalls(show);
   return (
     <Panel
-      title="Tool calls"
+      label="Tool calls"
       flush
       actions={
         <Tabs<ToolCallShow>
@@ -112,6 +110,7 @@ function ToolCalls({ show, setShow }: { show: ToolCallShow; setShow(show: ToolCa
         {(data) => (
           <DataTable
             wide
+            paged
             rows={data.calls}
             rowKey={(row) => row.id}
             empty={
@@ -119,14 +118,9 @@ function ToolCalls({ show, setShow }: { show: ToolCallShow; setShow(show: ToolCa
                 ? "Nothing suspicious."
                 : show === "denied"
                   ? "Nothing was refused."
-                  : "No tool calls yet. Everything the agent runs or tries appears here."
+                  : "No tool calls yet."
             }
             columns={[
-              {
-                header: "When",
-                className: "nowrap muted",
-                render: (row) => <Ago at={row.at} title={`${row.at}, took ${dur(row.durationMs / 1000)}`} />,
-              },
               {
                 header: "Tool",
                 className: "wrap",
@@ -142,7 +136,7 @@ function ToolCalls({ show, setShow }: { show: ToolCallShow; setShow(show: ToolCa
                 header: "Result",
                 render: (row) => (
                   <>
-                    <Badge tone={OUTCOMES[row.outcome].tone}>{OUTCOMES[row.outcome].label}</Badge>
+                    <State tone={OUTCOMES[row.outcome].tone}>{OUTCOMES[row.outcome].label}</State>
                     {row.reason ? <p className="small muted wrap">{row.reason}</p> : null}
                   </>
                 ),
@@ -166,10 +160,15 @@ function ToolCalls({ show, setShow }: { show: ToolCallShow; setShow(show: ToolCa
                 className: "small wrap",
                 render: (row) => (
                   <>
-                    <a href={sessionHref(row.sessionKey)}>{row.sessionKey}</a>
+                    <a href={sessionHref(row.sessionKey)}>{row.title ?? row.sessionKey}</a>
                     {row.tainted ? <p className="muted">had read untrusted content</p> : null}
                   </>
                 ),
+              },
+              {
+                header: "When",
+                className: "nowrap muted",
+                render: (row) => <Ago at={row.at} title={`${row.at}, took ${dur(row.durationMs / 1000)}`} />,
               },
             ]}
           />
@@ -191,7 +190,7 @@ export function Audit({ route, navigate }: ViewProps) {
           value={calls ? "calls" : "decisions"}
           onChange={(next) => navigate({ view: "audit", param: next === "calls" ? "calls" : null })}
           options={[
-            { value: "decisions", label: "Decisions" },
+            { value: "decisions", label: "Decisions and changes" },
             { value: "calls", label: "Tool calls" },
           ]}
         />
@@ -212,30 +211,30 @@ export function Audit({ route, navigate }: ViewProps) {
 function Decisions() {
   const audit = useAudit();
   return (
-    <QueryView query={audit} skeleton={<Skeleton lines={8} />}>
-      {({ entries }) => (
-        <Panel title="Decisions and changes" flush>
+    <Panel label="Decisions and changes" flush>
+      <QueryView query={audit} skeleton={<Skeleton lines={8} />}>
+        {({ entries }) => (
           <DataTable
             wide
+            paged
             rows={entries}
             rowKey={(row) => row.id}
-            empty="Nothing recorded yet. Approvals, rules, routines, sign-ins and every other change you make appear here."
+            empty="Nothing recorded yet."
             columns={[
-              { header: "When", className: "nowrap muted", render: (row) => <Ago at={row.at} title={row.at} /> },
               {
                 header: "Who",
                 className: "wrap",
-                render: (row) =>
-                  row.actor === "agent" ? <Badge tone="info">agent, by your rule</Badge> : actorName(row.actor),
+                render: (row) => (row.actor === "agent" ? "agent, by your rule" : actorName(row.actor)),
               },
               { header: "What", render: (row) => auditWords(row.action) },
               { header: "On", className: "mono small wrap", render: (row) => row.target },
               { header: "Detail", className: "small wrap", render: (row) => row.detail },
+              { header: "When", className: "nowrap muted", render: (row) => <Ago at={row.at} title={row.at} /> },
             ]}
           />
-          <LoadMore query={audit} />
-        </Panel>
-      )}
-    </QueryView>
+        )}
+      </QueryView>
+      <LoadMore query={audit} />
+    </Panel>
   );
 }

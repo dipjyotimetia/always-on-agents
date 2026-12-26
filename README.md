@@ -51,7 +51,7 @@ The control UI works on a phone, over [Tailscale](docs/setup/tailscale.md) with 
 
 <table>
 <tr>
-<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/assets/overview-light.webp"><img src="docs/assets/overview-dark.webp" alt="The overview page" width="100%"></picture><br><b>Overview</b><br>What it is doing, what it needs from you and what it costs.</td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/assets/overview-light.webp"><img src="docs/assets/overview-dark.webp" alt="The overview page" width="100%"></picture><br><b>Overview</b><br>What it needs from you, and what it did.</td>
 <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/assets/audit-light.webp"><img src="docs/assets/audit-dark.webp" alt="The audit log" width="100%"></picture><br><b>Audit log</b><br>Every tool call, in a hash chain you can check. Here, an email tried to get at an SSH key and was refused.</td>
 </tr>
 <tr>

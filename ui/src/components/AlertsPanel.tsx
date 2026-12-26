@@ -5,9 +5,8 @@ import { call } from "../lib/api.js";
 import { alertSupport, type AlertSupport } from "../lib/alert-support.js";
 import { thisBrowser, turnOffAlerts, turnOnAlerts } from "../lib/alerts.js";
 import { keys, useAction, useAlerts, useThisDevice } from "../lib/queries.js";
-import { Ago } from "./Ago.js";
 import { QueryView } from "./ErrorState.js";
-import { Badge, Button, Hint, Panel, Skeleton } from "./primitives.js";
+import { Button, Panel, Skeleton } from "./primitives.js";
 
 /** What to do where alerts cannot be turned on yet. */
 const HOW: Record<Exclude<AlertSupport, "ready">, string> = {
@@ -35,22 +34,17 @@ function Device({ device, here }: { device: AlertDevice; here: boolean }) {
     <li className="alert-device">
       <div>
         <p className="wrap">
-          {device.label} {here ? <Badge tone="ok">this device</Badge> : null}
+          {device.label}
+          {here ? " (this device)" : ""}
         </p>
-        <p className={device.problem ? "cell-error" : "muted small"}>
-          {device.problem ?? (
-            <>
-              on since <Ago at={device.addedAt} />
-            </>
-          )}
-        </p>
+        {device.problem ? <p className="cell-error">{device.problem}</p> : null}
       </div>
       <div className="actions actions-tight">
         <Button size="small" disabled={busy} onClick={() => test.mutate(undefined)}>
-          Send a test
+          Send test alert
         </Button>
         <Button size="small" variant="ghost" disabled={busy} onClick={() => remove.mutate(undefined)}>
-          Turn off
+          Turn off alerts
         </Button>
       </div>
     </li>
@@ -64,11 +58,14 @@ export function AlertsPanel() {
   const [support, setSupport] = useState(() => alertSupport(thisBrowser()));
   const turnOn = useAction({
     run: (publicKey: string) => turnOnAlerts(publicKey).finally(() => setSupport(alertSupport(thisBrowser()))),
-    success: "Alerts are on. Send a test to see one.",
+    success: "Alerts are on. Send a test alert to see one.",
     invalidates: [keys.alerts],
   });
   return (
-    <Panel title="Alerts on your devices">
+    <Panel
+      title="Alerts on your devices"
+      help="When an action waits for you, the device shows a notification, also while this page is closed. It says how many wait, never what."
+    >
       <QueryView query={alerts} skeleton={<Skeleton lines={2} />}>
         {({ devices, publicKey }) => {
           const here = devices.some((device) => device.id === mine);
@@ -84,16 +81,12 @@ export function AlertsPanel() {
               {here ? null : support === "ready" ? (
                 <div className="actions">
                   <Button disabled={turnOn.isPending} onClick={() => turnOn.mutate(publicKey)}>
-                    Alert this device
+                    Turn on alerts here
                   </Button>
                 </div>
               ) : (
                 <p className="muted">{HOW[support]}</p>
               )}
-              <Hint>
-                When an action waits for you, the device shows a notification, also while this page is closed. It says
-                how many wait, never what.
-              </Hint>
             </div>
           );
         }}

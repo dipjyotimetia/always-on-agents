@@ -1,12 +1,7 @@
 import type { ModelProviderStatus, ModelWay } from "../../../src/http/ui/types.js";
-import type { Tone } from "./format.js";
-
-/** Whether a provider can answer, as a word and its tone. Pure. */
-export function providerState({ access, inUse, signIn }: ModelProviderStatus): { label: string; tone: Tone } {
-  if (access === "none" && !signIn?.signedIn) return { label: "not set up", tone: "neutral" };
-  if (access === "api-key" || access === "plan") return { label: "ready", tone: "ok" };
-  if (signIn?.signedIn) return { label: "signed in", tone: "ok" };
-  return inUse ? { label: "sign in needed", tone: "bad" } : { label: "signed out", tone: "neutral" };
+/** The provider the agent uses answers only after the operator signs in to it. Pure. */
+export function needsSignIn({ access, inUse, signIn }: ModelProviderStatus): boolean {
+  return inUse && access === "sign-in" && !signIn?.signedIn;
 }
 
 /** One way to use a provider, as the value of a select. */

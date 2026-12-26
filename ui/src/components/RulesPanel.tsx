@@ -3,9 +3,8 @@ import { api } from "../../../src/http/ui/contract.js";
 import type { Decision, StandingRuleRow } from "../../../src/http/ui/types.js";
 import { Ago } from "./Ago.js";
 import { call } from "../lib/api.js";
-import { actorName } from "../lib/audit.js";
 import { readForm } from "../lib/drafts.js";
-import { ago } from "../lib/format.js";
+import { ago, DECISIONS } from "../lib/format.js";
 import { serverNow } from "../lib/server-time.js";
 import { keys, useAction, useRules } from "../lib/queries.js";
 import { useRecordDraft } from "../lib/record-draft.js";
@@ -14,11 +13,9 @@ import { DataTable } from "./DataTable.js";
 import { QueryView } from "./ErrorState.js";
 import { Field, Select, Unsaved } from "./form.js";
 import { FormProblem } from "./FormProblem.js";
-import { Badge, Button, Disclosure, Panel, Skeleton } from "./primitives.js";
+import { Button, Disclosure, Panel, Skeleton } from "./primitives.js";
 
-const DECISIONS = ["ask", "deny", "allow"] as const;
-const LABELS: Record<Decision, string> = { ask: "Ask me first", deny: "Never allow", allow: "Always allow" };
-const TONES = { ask: "warn", deny: "bad", allow: "ok" } as const;
+const ORDER = ["ask", "deny", "allow"] as const satisfies readonly Decision[];
 
 /** What a rule can be narrowed to depends on the tool. */
 const MATCHES = ["any", "command", "path", "host"] as const;
@@ -83,14 +80,9 @@ function RuleForm({ tools, sandboxed }: { tools: readonly string[]; sandboxed: b
     >
       <div className="form-row">
         <Field label="Decision">
-          <Select
-            value={decision}
-            options={DECISIONS}
-            labels={LABELS}
-            onChange={(next) => change({ decision: next })}
-          />
+          <Select value={decision} options={ORDER} labels={DECISIONS} onChange={(next) => change({ decision: next })} />
         </Field>
-        <Field label="Tool" hint={decision === "allow" ? undefined : "A pattern such as mcp__github__* works too."}>
+        <Field label="Tool" help={decision === "allow" ? undefined : "A pattern such as mcp__github__* works too."}>
           <input
             required
             list="rule-tools"
@@ -123,7 +115,7 @@ function RuleForm({ tools, sandboxed }: { tools: readonly string[]; sandboxed: b
                   ? "Path pattern"
                   : "Host pattern"
             }
-            hint={
+            help={
               match === "command" && decision === "allow"
                 ? "Only this command, in the workspace folder."
                 : match === "path"
@@ -163,7 +155,7 @@ function RuleForm({ tools, sandboxed }: { tools: readonly string[]; sandboxed: b
             />
           </Field>
         ) : null}
-        <Field label="Note" hint="Optional. Shown with the rule.">
+        <Field label="Note (optional)">
           <input maxLength={300} value={note} onChange={(event) => change({ note: event.target.value })} />
         </Field>
       </div>
@@ -191,8 +183,8 @@ function RemoveRule({ rule }: { rule: StandingRuleRow }) {
       rule.decision === "allow" ||
       (await confirm({
         title: "Remove this rule?",
-        body: `${LABELS[rule.decision]}: ${rule.tool}, ${appliesTo(rule)}. The policy decides again.`,
-        confirm: "Remove",
+        body: `${DECISIONS[rule.decision]}: ${rule.tool}, ${appliesTo(rule)}. The policy decides again.`,
+        confirm: "Remove rule",
         tone: "danger",
       }))
     )
@@ -201,7 +193,7 @@ function RemoveRule({ rule }: { rule: StandingRuleRow }) {
   return (
     <div className="actions actions-tight">
       <Button size="small" variant="ghost" disabled={remove.isPending} onClick={() => void ask()}>
-        Remove
+        Remove rule
       </Button>
     </div>
   );
@@ -218,17 +210,17 @@ export function RulesPanel() {
         <Panel
           title="Your rules"
           flush
-          actions={<span className="hint">Never beats ask first, which beats always allow</span>}
+          help="“Never allow” beats “Ask me first”, which beats “Always allow”. “Always allow” only answers what the policy would ask by default, and does nothing once a conversation has read untrusted content. The others hold everywhere. Matching a command by its text is a guard rail, not a lock: the same thing can often be written another way."
         >
           <DataTable
             wide
             rows={view.rules}
             rowKey={(rule) => rule.id}
-            empty="No rules of your own. Add one below, or choose Always allow on an approval."
+            empty="No rules yet."
             columns={[
               {
                 header: "Decision",
-                render: (rule) => <Badge tone={TONES[rule.decision]}>{LABELS[rule.decision]}</Badge>,
+                render: (rule) => DECISIONS[rule.decision],
               },
               { header: "Tool", className: "mono wrap", render: (rule) => rule.tool },
               { header: "Applies to", className: "mono small wrap", render: appliesTo },
@@ -245,28 +237,17 @@ export function RulesPanel() {
                   ),
               },
               {
-                header: "Used",
+                header: "Last used",
                 className: "nowrap",
-                render: (rule) => (rule.uses === 0 ? "—" : `${rule.uses}×, ${ago(rule.lastUsedAt)}`),
+                render: (rule) => (rule.uses === 0 ? "never" : ago(rule.lastUsedAt)),
               },
-              {
-                header: "Added",
-                className: "small wrap",
-                render: (rule) =>
-                  `${ago(rule.createdAt)} by ${actorName(rule.createdBy)}${rule.note ? `: ${rule.note}` : ""}`,
-              },
+              { header: "Note", className: "wrap", render: (rule) => rule.note },
               { header: "Actions", bare: true, render: (rule) => <RemoveRule rule={rule} /> },
             ]}
           />
           <div className="panel-body">
             <Disclosure summary="Add a rule" open={typed}>
               <RuleForm tools={view.tools} sandboxed={view.commandsSandboxed} />
-              <p className="hint-block">
-                Rules apply at once. “Always allow” only answers what the policy would ask by default; it does nothing
-                once a conversation has read untrusted content. “Ask me first” and “Never allow” hold everywhere.
-                Matching a command by its text is a guard rail, not a lock: the same thing can often be written another
-                way.
-              </p>
             </Disclosure>
           </div>
         </Panel>

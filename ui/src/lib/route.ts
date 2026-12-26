@@ -25,7 +25,8 @@ export const VIEW_IDS = [
 
 export type ViewId = (typeof VIEW_IDS)[number];
 
-export type Route = { view: ViewId; param: string | null };
+/** `query` holds the tab, filters and search of a view, so that a link opens it the same way. Absent when there are none. */
+export type Route = { view: ViewId; param: string | null; query?: Readonly<Record<string, string>> };
 
 /** Props every view receives. */
 export type ViewProps = { route: Route; navigate(route: Route): void };
@@ -37,7 +38,6 @@ export type ViewMeta = {
   label: string;
   /** Short label for the phone tab bar. */
   short: string;
-  description: string;
   group: ViewGroup;
   /** Letter after `g` that jumps here. */
   key: string;
@@ -49,7 +49,6 @@ export const VIEWS: readonly ViewMeta[] = [
     id: "overview",
     label: "Overview",
     short: "Overview",
-    description: "What the agent is doing right now",
     group: "Operate",
     key: "o",
   },
@@ -57,7 +56,6 @@ export const VIEWS: readonly ViewMeta[] = [
     id: "live",
     label: "Live runs",
     short: "Live",
-    description: "Every model turn and tool call as it happens",
     group: "Operate",
     key: "l",
   },
@@ -65,7 +63,6 @@ export const VIEWS: readonly ViewMeta[] = [
     id: "sessions",
     label: "Conversations",
     short: "Chat",
-    description: "Talk to the agent and read past sessions",
     group: "Operate",
     key: "c",
   },
@@ -73,7 +70,6 @@ export const VIEWS: readonly ViewMeta[] = [
     id: "approvals",
     label: "Approvals",
     short: "Approvals",
-    description: "Actions waiting for your decision",
     group: "Operate",
     key: "a",
   },
@@ -81,15 +77,13 @@ export const VIEWS: readonly ViewMeta[] = [
     id: "browser",
     label: "Browser",
     short: "Browser",
-    description: "See the agent's browser and take it over",
     group: "Operate",
     key: "b",
   },
   {
     id: "goals",
-    label: "Goals & outreach",
+    label: "Goals",
     short: "Goals",
-    description: "Long-running goals, the heartbeat and unsolicited offers",
     group: "Plan",
     key: "g",
   },
@@ -97,7 +91,6 @@ export const VIEWS: readonly ViewMeta[] = [
     id: "schedules",
     label: "Schedules",
     short: "Schedules",
-    description: "Routines and timers",
     group: "Plan",
     key: "s",
   },
@@ -105,7 +98,6 @@ export const VIEWS: readonly ViewMeta[] = [
     id: "agents",
     label: "Agents & skills",
     short: "Agents",
-    description: "Custom agents and the skills they can load",
     group: "Capabilities",
     key: "k",
   },
@@ -113,7 +105,6 @@ export const VIEWS: readonly ViewMeta[] = [
     id: "memory",
     label: "Memory",
     short: "Memory",
-    description: "What the agent remembers",
     group: "Capabilities",
     key: "m",
   },
@@ -121,7 +112,6 @@ export const VIEWS: readonly ViewMeta[] = [
     id: "mcp",
     label: "MCP servers",
     short: "MCP",
-    description: "Outside tools the agent can use",
     group: "Capabilities",
     key: "t",
   },
@@ -129,7 +119,6 @@ export const VIEWS: readonly ViewMeta[] = [
     id: "models",
     label: "Models",
     short: "Models",
-    description: "Which provider answers, and signing in to it",
     group: "Capabilities",
     key: "f",
   },
@@ -137,7 +126,6 @@ export const VIEWS: readonly ViewMeta[] = [
     id: "plugins",
     label: "Plugins",
     short: "Plugins",
-    description: "What watches outside services for the agent",
     group: "Capabilities",
     key: "n",
   },
@@ -145,7 +133,6 @@ export const VIEWS: readonly ViewMeta[] = [
     id: "webhooks",
     label: "Webhooks",
     short: "Webhooks",
-    description: "Events from GitHub, Stripe and other services",
     group: "Capabilities",
     key: "w",
   },
@@ -153,7 +140,6 @@ export const VIEWS: readonly ViewMeta[] = [
     id: "usage",
     label: "Usage",
     short: "Usage",
-    description: "Tokens, estimated spend and the wallet",
     group: "Govern",
     key: "u",
   },
@@ -161,7 +147,6 @@ export const VIEWS: readonly ViewMeta[] = [
     id: "policy",
     label: "Policy",
     short: "Policy",
-    description: "What tools may do without asking",
     group: "Govern",
     key: "p",
   },
@@ -169,7 +154,6 @@ export const VIEWS: readonly ViewMeta[] = [
     id: "secrets",
     label: "Secrets",
     short: "Secrets",
-    description: "Secrets the agent may use, and every use",
     group: "Govern",
     key: "x",
   },
@@ -177,7 +161,6 @@ export const VIEWS: readonly ViewMeta[] = [
     id: "audit",
     label: "Audit log",
     short: "Audit",
-    description: "Who decided what, and every tool call",
     group: "Govern",
     key: "d",
   },
@@ -185,15 +168,13 @@ export const VIEWS: readonly ViewMeta[] = [
     id: "logs",
     label: "Logs",
     short: "Logs",
-    description: "Inbox events and outbound messages",
     group: "Govern",
     key: "e",
   },
   {
     id: "checkpoints",
     label: "Checkpoints",
-    short: "Restore",
-    description: "See and undo what the agent changed in its files",
+    short: "Checkpoints",
     group: "Govern",
     key: "r",
   },
@@ -201,7 +182,6 @@ export const VIEWS: readonly ViewMeta[] = [
     id: "system",
     label: "System",
     short: "System",
-    description: "Version and updates, host resources and remote access",
     group: "Govern",
     key: "h",
   },
@@ -214,35 +194,48 @@ function isViewId(value: string): value is ViewId {
 }
 
 export function viewMeta(id: ViewId): ViewMeta {
-  return (
-    VIEWS.find((view) => view.id === id) ?? { id, label: id, short: id, description: "", group: "Operate", key: "" }
-  );
+  return VIEWS.find((view) => view.id === id) ?? { id, label: id, short: id, group: "Operate", key: "" };
 }
 
 /**
  * `#/sessions/ui%3Aabc` -> { view: "sessions", param: "ui:abc" }. Each segment is
  * decoded on its own and the rest are joined with "/", so memory paths keep
- * their slashes and session keys may contain any character. Unknown views go
- * to the overview; a malformed escape drops the parameter.
+ * their slashes and session keys may contain any character. What follows a "?"
+ * is the query. Unknown views go to the overview; a malformed escape drops the
+ * parameter.
  */
 export function parseHash(hash: string): Route {
-  const [first = "", ...rest] = hash.replace(/^#\/?/, "").split("/");
+  const [path = "", search = ""] = hash.replace(/^#\/?/, "").split("?", 2);
+  const [first = "", ...rest] = path.split("/");
   if (!isViewId(first)) return { view: "overview", param: null };
-  if (rest.length === 0) return { view: first, param: null };
+  const query = Object.fromEntries(new URLSearchParams(search));
+  return {
+    view: first,
+    param: decodeParam(rest),
+    ...(Object.keys(query).length > 0 ? { query } : {}),
+  };
+}
+
+function decodeParam(segments: readonly string[]): string | null {
   try {
-    const param = rest.map((segment) => decodeURIComponent(segment)).join("/");
-    return { view: first, param: param === "" ? null : param };
+    return segments.map((segment) => decodeURIComponent(segment)).join("/") || null;
   } catch {
-    return { view: first, param: null };
+    return null;
   }
 }
 
-export function formatRoute(route: Route): string {
-  if (route.param === null || route.param === "") return `#/${route.view}`;
-  return `#/${route.view}/${route.param
-    .split("/")
-    .map((segment) => encodeURIComponent(segment))
-    .join("/")}`;
+export function formatRoute({ view, param, query }: Route): string {
+  const path = param ? `/${param.split("/").map(encodeURIComponent).join("/")}` : "";
+  const search = new URLSearchParams(query).toString();
+  return `#/${view}${path}${search ? `?${search}` : ""}`;
+}
+
+/** The route with `key` set to `value`, or without it when the value is empty. */
+export function withQuery(route: Route, key: string, value: string): Route {
+  const { query, ...rest } = route;
+  const next: Record<string, string> = { ...query, [key]: value };
+  if (!value) delete next[key];
+  return Object.keys(next).length > 0 ? { ...rest, query: next } : rest;
 }
 
 /** Link to a session's tab in the agent's browser. */

@@ -1,21 +1,20 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../../../src/http/ui/contract.js";
 import { MAX_MEMORY_FILE, type MemoryFileResponse, type MemoryFileRow } from "../../../src/http/ui/types.js";
-import { Ago } from "../components/Ago.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
 import { ErrorState, QueryView } from "../components/ErrorState.js";
 import { Field, focusOnce, Unsaved } from "../components/form.js";
 import { FormProblem } from "../components/FormProblem.js";
-import { IconBack, IconSearch } from "../components/icons.js";
-import { Button, EmptyState, Skeleton } from "../components/primitives.js";
+import { IconBack } from "../components/icons.js";
+import { Button, EmptyState, ScreenSkeleton, Skeleton } from "../components/primitives.js";
+import { SearchBox } from "../components/SearchBox.js";
 import { call } from "../lib/api.js";
 import { readForm } from "../lib/drafts.js";
-import { bytes } from "../lib/format.js";
 import { keys, useAction, useMemoryFile, useMemoryFiles } from "../lib/queries.js";
 import { useRecordDraft } from "../lib/record-draft.js";
 import { formatRoute, type ViewProps } from "../lib/route.js";
 import { useState } from "react";
-import { useListScroll } from "../lib/use-route.js";
+import { useListScroll, useSearch } from "../lib/use-route.js";
 
 const memoryForm = (path: string) => `memory:${path}`;
 
@@ -64,7 +63,7 @@ function Editor({
         if (!save.isPending) save.mutate(undefined);
       }}
     >
-      <Field label="Contents" hint="Saved exactly as written. The agent reads it from its next run on.">
+      <Field label="Contents">
         <textarea
           ref={focus ? focusOnce : undefined}
           className="mono"
@@ -81,7 +80,7 @@ function Editor({
       <FormProblem action={save} />
       <div className="actions">
         <Button type="submit" variant="primary" disabled={save.isPending || !form.changed}>
-          Save
+          Save file
         </Button>
         {form.changed ? <Unsaved form={form} save={save} /> : <Button onClick={onClose}>Cancel</Button>}
       </div>
@@ -89,7 +88,7 @@ function Editor({
   );
 }
 
-function FileView({ path, onBack }: { path: string | null; onBack(): void }) {
+function FileView({ path, onBack }: { path: string; onBack(): void }) {
   const remove = useAction({
     run: (body: { path: string; version: string }) => call(api.removeMemory, { body }),
     success: (_, body) => `Deleted ${body.path}`,
@@ -98,26 +97,26 @@ function FileView({ path, onBack }: { path: string | null; onBack(): void }) {
   });
   const file = useMemoryFile(path, remove.isPending);
   const confirm = useConfirm();
-  const [editing, setEditing] = useState(() => path !== null && readForm(memoryForm(path)) !== undefined);
+  const [editing, setEditing] = useState(() => readForm(memoryForm(path)) !== undefined);
   const [pressed, setPressed] = useState(false);
   const version = file.data?.version ?? null;
   const askRemove = async () => {
-    if (path === null || version === null) return;
+    if (version === null) return;
     const ok = await confirm({
       title: `Delete ${path}?`,
       body: "The agent forgets what is in it. Past conversations stay, and it can still search those.",
-      confirm: "Delete",
+      confirm: "Delete file",
       tone: "danger",
     });
     if (ok) remove.mutate({ path, version });
   };
   return (
-    <section className="panel split-detail" aria-label={path ?? "Memory"}>
+    <section className="panel split-detail" aria-label={path}>
       <header className="panel-head">
         <Button variant="ghost" size="small" className="back" icon={<IconBack />} onClick={onBack}>
           Back
         </Button>
-        <h2 className="mono wrap">{path ?? "Memory"}</h2>
+        <h2 className="mono wrap">{path}</h2>
         {version !== null && !editing ? (
           <div className="actions">
             <Button
@@ -127,22 +126,23 @@ function FileView({ path, onBack }: { path: string | null; onBack(): void }) {
                 setEditing(true);
               }}
             >
-              Edit
+              Edit file
             </Button>
             <Button size="small" variant="danger" disabled={remove.isPending} onClick={() => void askRemove()}>
-              Delete
+              Delete file
             </Button>
           </div>
         ) : null}
-        {path?.startsWith("goals/") ? (
-          <span className="hint hide-mobile">Change its status under Goals.</span>
+        {path.startsWith("goals/") ? (
+          <a className="small" href={formatRoute({ view: "goals", param: path.slice("goals/".length, -".md".length) })}>
+            Open the goal
+          </a>
         ) : file.data && version === null ? (
-          <span className="hint">Too large to change here.</span>
+          <p className="meta">Too large to change here.</p>
         ) : null}
       </header>
       <div className="panel-body">
-        {path === null ? <EmptyState>No memory files yet.</EmptyState> : null}
-        {path !== null && file.isPending ? <Skeleton lines={10} /> : null}
+        {file.isPending ? <Skeleton lines={10} /> : null}
         {file.isError ? <ErrorState error={file.error} onRetry={() => void file.refetch()} /> : null}
         {file.data && editing && version !== null ? (
           <Editor
@@ -165,36 +165,26 @@ function FileView({ path, onBack }: { path: string | null; onBack(): void }) {
 export function Memory({ route, navigate }: ViewProps) {
   const files = useMemoryFiles();
   useListScroll(route.param !== null);
-  const [search, setSearch] = useState("");
+  const { typed, search } = useSearch(route);
   return (
-    <QueryView query={files} skeleton={<Skeleton lines={8} />}>
+    <QueryView query={files} skeleton={<ScreenSkeleton split />}>
       {(data) => {
         const fallback = data.files.find((file) => file.path === "index.md") ?? data.files[0];
         const selected = route.param ?? fallback?.path ?? null;
-        const needle = search.trim().toLowerCase();
+        const needle = typed.trim().toLowerCase();
         const shown = needle ? data.files.filter((file) => file.path.toLowerCase().includes(needle)) : data.files;
         return (
           <div className="split" data-detail={route.param ? "true" : "false"}>
             <section className="panel split-list" aria-label="Memory files">
               <header className="panel-head">
-                <label className="search">
-                  <IconSearch />
-                  <span className="sr-only">Filter files</span>
-                  <input
-                    type="search"
-                    placeholder="Filter files"
-                    value={search}
-                    data-search
-                    onChange={(event) => setSearch(event.target.value)}
-                  />
-                </label>
+                <SearchBox label="Search file names" value={typed} onChange={search} />
               </header>
               {shown.length === 0 ? (
                 <EmptyState>{data.files.length ? "No file matches." : "No memory files yet."}</EmptyState>
               ) : null}
               {groupByFolder(shown).map(([folder, items]) => (
                 <div key={folder} className="list-group">
-                  <p className="list-group-label mono">{folder ? `${folder}/` : "/"}</p>
+                  {folder ? <p className="list-group-label mono">{folder}/</p> : null}
                   <ul className="list">
                     {items.map((file) => (
                       <li key={file.path}>
@@ -206,12 +196,6 @@ export function Memory({ route, navigate }: ViewProps) {
                           <span className="list-title mono">
                             {folder ? file.path.slice(folder.length + 1) : file.path}
                           </span>
-                          <span className="list-meta">
-                            <span>{bytes(file.bytes)}</span>
-                            <span>
-                              <Ago at={file.updatedAt} />
-                            </span>
-                          </span>
                         </a>
                       </li>
                     ))}
@@ -219,7 +203,9 @@ export function Memory({ route, navigate }: ViewProps) {
                 </div>
               ))}
             </section>
-            <FileView key={selected ?? ""} path={selected} onBack={() => navigate({ view: "memory", param: null })} />
+            {selected === null ? null : (
+              <FileView key={selected} path={selected} onBack={() => navigate({ view: "memory", param: null })} />
+            )}
           </div>
         );
       }}

@@ -1,16 +1,25 @@
 import type { ReactNode } from "react";
+import { HelpTip } from "./HelpTip.js";
 import { Button } from "./primitives.js";
 
 /** Labelled form controls, shared by the views with settings to edit. */
 
-export function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
-  return (
+/** `help` is for what the label cannot say and only some people need; it stays behind a "?". */
+export function Field({ label, help, children }: { label: string; help?: ReactNode; children: ReactNode }) {
+  const field = (
     // The control is always passed as a child.
     <label className="field">
       <span>{label}</span>
       {children}
-      {hint ? <span className="hint">{hint}</span> : null}
     </label>
+  );
+  if (!help) return field;
+  return (
+    // Beside the label and not in it: there its words would be part of the control's name.
+    <div className="field-help">
+      {field}
+      <HelpTip about={label}>{help}</HelpTip>
+    </div>
   );
 }
 
@@ -21,41 +30,42 @@ export const focusOnce = (field: HTMLElement | null) => field?.focus();
 export function Unsaved({ form, save }: { form: { changed: boolean; discard(): void }; save: { reset(): void } }) {
   if (!form.changed) return null;
   return (
-    <>
-      <Button
-        variant="ghost"
-        onClick={() => {
-          form.discard();
-          // Why the last try was refused was about what is gone now.
-          save.reset();
-        }}
-      >
-        Discard changes
-      </Button>
-      <span className="hint">Not saved yet</span>
-    </>
+    <Button
+      variant="ghost"
+      onClick={() => {
+        form.discard();
+        // Why the last try was refused was about what is gone now.
+        save.reset();
+      }}
+    >
+      Discard changes
+    </Button>
   );
 }
 
 export function Check({
   label,
-  hint,
+  help,
   checked,
   onChange,
 }: {
   label: string;
-  hint?: string;
+  help?: ReactNode;
   checked: boolean;
   onChange(checked: boolean): void;
 }) {
-  return (
+  const check = (
     <label className="check">
       <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />
-      <span>
-        {label}
-        {hint ? <span className="hint">{hint}</span> : null}
-      </span>
+      <span>{label}</span>
     </label>
+  );
+  if (!help) return check;
+  return (
+    <div className="check-help">
+      {check}
+      <HelpTip about={label}>{help}</HelpTip>
+    </div>
   );
 }
 

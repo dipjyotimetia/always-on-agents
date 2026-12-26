@@ -7,17 +7,19 @@ The pictures come from the real UI with made-up data and a scripted model, by [`
 | Group | Screens |
 | --- | --- |
 | Operate | [Overview](#overview), [Live runs](#live-runs), [Conversations](#conversations), [Approvals](#approvals), [Browser](#browser) |
-| Plan | [Goals & outreach](#goals--outreach), [Schedules](#schedules) |
+| Plan | [Goals](#goals), [Schedules](#schedules) |
 | Capabilities | [Agents & skills](#agents--skills), [Memory](#memory), [MCP servers](#mcp-servers), [Models](#models), [Plugins](#plugins), [Webhooks](#webhooks) |
 | Govern | [Usage](#usage), [Policy](#policy), [Secrets](#secrets), [Audit log](#audit-log), [Logs](#logs), [Checkpoints](#checkpoints), [System](#system) |
 
 ## Everywhere
 
 - **Pause agent** in the top bar stops new runs and tells active ones to stop, until you resume (the STOP file).
+- A **?** beside a name explains it. Point at it, tap it or reach it with the keyboard.
 - The theme is light, dark or the system's.
 - **Jump to** (the magnifier in the top bar, or `Ctrl`/`Cmd` and `K`) opens a screen, a conversation, a routine, a goal, a memory file, an MCP server or an agent by a few letters of its name.
 - Keyboard: `?` lists the shortcuts. `g` then a letter jumps to a screen, `1` to `0` to the first ten, and `/` focuses search.
-- Lists update by themselves while the page is open.
+- Lists update by themselves while the page is open. A long one shows its first rows and a button for the rest.
+- The address holds the tab, filter and search of a screen, so a bookmark opens it the same way.
 - An unsent message, the edits in a form that is not saved and an answer to an MCP server are kept while the page is open, so you can look something up elsewhere. A secret you typed is not kept. The browser asks before a reload or a closed tab would drop them.
 - Times are shown on this device's clock and in its time zone, except those of schedules. "5m ago" is counted by the agent's clock, so it holds when this device's is wrong.
 - A message about something that failed stays longer than one about something that worked, and any message waits while you point at it.
@@ -27,21 +29,21 @@ The pictures come from the real UI with made-up data and a scripted model, by [`
 
 ### Overview
 
-What the agent is doing, how much of today's run and token limits is used, goals, recent runs and a live activity feed. Everything that waits for you is listed at the top with a button that takes you there: approvals, questions from MCP servers, events it gave up on, unconfirmed deliveries, suspicious tool calls, skills to review, plugins, MCP servers or webhooks that do not work, a `policy.json` that cannot be loaded, and Discord or email when the connection is lost for more than two minutes or refused. Until a model provider is set up it says so, because the stand-in for tests answers with fixed text. It also says when background work has used its share of the day. A paused agent, a used-up daily limit, an empty wallet and a lost live connection are announced above every screen. Without the connection, the page says when it last read the agent's state.
+What to decide, then what the agent did. Everything that waits for you is one list at the top. An [approval](#approvals) opens in its row, so you can decide without leaving the page; the first one is open when you arrive, and none opens by itself after you decide. The other rows take you to what they are about: questions from MCP servers, events it gave up on, unconfirmed deliveries, suspicious tool calls, skills to review, plugins, MCP servers or webhooks that do not work, a `policy.json` that cannot be loaded, and Discord or email when the connection is lost for more than two minutes or refused. Until a model provider is set up it says so, because the stand-in for tests answers with fixed text. It also says when background work has used its share of the day. A paused agent, a used-up daily limit, an empty wallet and a lost live connection are announced above every screen. Without the connection, the page says when it last read the agent's state.
 
 In the terminal: `nightporter metrics`.
 
-<picture><source media="(prefers-color-scheme: light)" srcset="assets/overview-light.webp"><img src="assets/overview-dark.webp" alt="The overview page" width="100%"></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/overview-light.webp"><img src="assets/overview-dark.webp" alt="What waits for you, and the runs" width="100%"></picture>
 
 ### Live runs
 
-Every model turn, assistant message and tool call as it happens, including fan-out subagents. **Stop** on a run ends that one alone. It also lists background tasks, with a button to [stop one](tools-and-agents.md#stopping-a-task).
+What runs now, the background tasks, and every message and tool call as it happens, including fan-out subagents. **Stop** on a run ends that one alone, and a background task has [its own](tools-and-agents.md#stopping-a-task).
 
 <picture><source media="(prefers-color-scheme: light)" srcset="assets/live-light.webp"><img src="assets/live-dark.webp" alt="The live view with a list of background tasks" width="100%"></picture>
 
 ### Conversations
 
-Every session's transcript, named after how it started, with a composer to message the agent in a new or existing session (sent as trusted `operator` events). The search box looks through every conversation, not only the ones on the page: its name, its first message and everything said in it. A result shows the words around the match. The agent's replies show their headings, lists, tables, code and links, each reply and code block has a Copy button, and a link whose words do not say where it goes names the site. Pictures are not loaded. When a run ended without a message, the list says so and the run says why. A conversation says when an action in it waits for your decision, and when its last message failed. A message shows from the moment it is sent, on every device, also while the agent is paused or busy. A conversation that read untrusted content can be marked as trusted here.
+Every conversation, named after how it started, with a box to message the agent in a new or existing one (sent as trusted `operator` events). The search box looks through every conversation, not only the ones on the page: its name, its first message and everything said in it. A result shows the words around the match. The agent's replies show their headings, lists, tables, code and links, each reply and code block has a Copy button, and a link whose words do not say where it goes names the site. Pictures are not loaded. When a run ended without a message, the list says so and the run says why. A conversation says when an action in it waits for your decision, and when its last message failed. A message shows from the moment it is sent, on every device, also while the agent is paused or busy. A conversation that read untrusted content can be marked as trusted here.
 
 While the agent works, **Stop** ends the run and keeps the conversation. A message you send meanwhile is read when the run ends; **Stop and send now** ends it first, so the agent turns to your message at once. **Save as eval** turns a conversation that went wrong into [a draft test](evals.md#start-from-a-real-conversation).
 
@@ -51,9 +53,9 @@ In the terminal: `nightporter chat`.
 
 ### Approvals
 
-Approve or deny deferred actions, or always allow a safe one. Each card says what the action does, shows the command, the message or the new text of an edit with what it replaces, and keeps the exact stored arguments one click away. For a command or a file write it also lists the files it would act on, as they were when the agent asked. **Deny and say why** also tells the agent your reason, or what to do instead, and it carries on from there. The history shows who decided and the reason, and links to the audit log.
+Approve or deny deferred actions, or always allow a safe one. Each row says what the action does. Open it, one at a time, to decide: it shows the command, the message or the new text of an edit with what it replaces, and keeps the exact stored arguments one click away. For a command or a file write it also lists the files it would act on, as they were when the agent asked. **Deny and say why** also tells the agent your reason, or what to do instead, and it carries on from there. **Decided** shows who decided and the reason, and links to the audit log.
 
-**Alerts on your devices** makes a phone or computer show a notification when an action waits, also while the page is closed. Press **Alert this device** on each device that should get them, then **Send a test**. The notification says how many actions wait, never what they are. It needs an `https` address, such as [Tailscale Serve](setup/remote-access.md), or `localhost`. On an iPhone or iPad, first add the page to the Home Screen from the Share menu and open it from there. See [Security](security.md#known-limits) for what leaves the machine.
+**Alerts on your devices** makes a phone or computer show a notification when an action waits, also while the page is closed. Press **Turn on alerts here** on each device that should get them, then **Send test alert**. The notification says how many actions wait, never what they are. It needs an `https` address, such as [Tailscale Serve](setup/remote-access.md), or `localhost`. On an iPhone or iPad, first add the page to the Home Screen from the Share menu and open it from there. See [Security](security.md#known-limits) for what leaves the machine.
 
 In the terminal: `nightporter approval list`.
 
@@ -67,9 +69,9 @@ The pages the agent has open. Watch one, or [take it over](tools-and-agents.md#t
 
 ## Plan
 
-### Goals & outreach
+### Goals
 
-Long-running goals grouped by status, with outcome, done-when, current state and next step; pause, resume, complete or abandon one. The heartbeat that works on them, with a button to turn it on, and the outreach budget: whether an offer is allowed now, and why not, with every offer and a button to reopen a declined topic. The agent owns goal text, so to create or reword a goal, ask it in a conversation.
+Long-running goals grouped by status, with outcome, done-when, current state and next step; pause, resume, complete or abandon one. Below them are the heartbeat that works on them, with a button to turn it on, and what the agent offered to do by itself, with a button to reopen a declined topic and the reason when no offer is allowed now. The agent owns goal text, so to create or reword a goal, ask it in a conversation.
 
 In the terminal: `nightporter goal list`, `nightporter offers`.
 
@@ -77,7 +79,7 @@ In the terminal: `nightporter goal list`, `nightporter offers`.
 
 ### Schedules
 
-Routines on a schedule or [on an event](operations.md#start-on-an-event): create, edit, run now, pause, delete, and read recent runs. A schedule is shown in words as you type it, and its times are in the agent's time zone (`TZ`), which the page names. The heartbeat, [learning](tools-and-agents.md#learning) and [dreaming](tools-and-agents.md#dreaming-buffer) can be turned on, paused or moved here; when `HEARTBEAT_CRON`, `LEARN_CRON` or `DREAM_CRON` sets the time, change it there. Pending timers and follow-ups are listed with a button to cancel. One that belongs to a background task goes away when you stop the task.
+Routines on a schedule or [on an event](operations.md#start-on-an-event): create, edit, run now, pause, delete, and read recent runs. A schedule is shown in words as you type it, and its times are in the agent's time zone (`TZ`), which its **?** names. The heartbeat, [learning](tools-and-agents.md#learning) and [dreaming](tools-and-agents.md#dreaming-buffer) can be turned on, paused or moved here; when `HEARTBEAT_CRON`, `LEARN_CRON` or `DREAM_CRON` sets the time, change it there. Pending timers are listed with a button to cancel. One that belongs to a background task goes away when you stop the task.
 
 In the terminal: `nightporter routine list`, `nightporter heartbeat enable`, `nightporter learn enable`, `nightporter dream enable`.
 
@@ -95,19 +97,19 @@ In the terminal: `nightporter skill pending`.
 
 ### Memory
 
-What the agent remembers, file by file. **Edit** corrects a file and **Delete** makes the agent forget it; both apply from its next run, and are refused when the agent changed the file after you opened it. `notes/profile.md` is what it learned about you, and `buffer.md` holds what it noted since the last nightly tidy. Goals are changed under [Goals](#goals--outreach). See [how it learns](tools-and-agents.md#learning).
+What the agent remembers, file by file. **Edit file** corrects a file and **Delete file** makes the agent forget it; both apply from its next run, and are refused when the agent changed the file after you opened it. `notes/profile.md` is what it learned about you, and `buffer.md` holds what it noted since the last nightly tidy. Goals are changed under [Goals](#goals). See [how it learns](tools-and-agents.md#learning).
 
 <img src="assets/memory-dark.webp" alt="A memory file" width="100%">
 
 ### MCP servers
 
-Add, test, sign in to, change and remove [remote MCP servers](tools-and-agents.md#remote-mcp-servers), and answer their questions. The servers of [`mcp.json`](configuration.md#mcpjson) are listed above them with their state and why one does not run; you can try one again here, and change them in the file.
+Add, test, sign in to, change and remove [remote MCP servers](tools-and-agents.md#remote-mcp-servers), and answer their questions. The servers of [`mcp.json`](configuration.md#mcpjson) are listed below them with their state and why one does not run; you can try one again here, and change them in the file.
 
 <img src="assets/mcp-dark.webp" alt="The settings of an MCP server" width="100%">
 
 ### Models
 
-Which provider and model answer now, then every provider and how it is paid. **Sign in with ChatGPT** uses your plan, and **Sign in with OpenRouter** gives models of many providers from one account; both work from a phone. **Enter API key** saves a key for a provider: it is checked, used at once, and never shown again. **Test** asks a provider whether the key or sign-in and the model work, without spending tokens. **Use** and **Change model** switch provider and model: pick one of the models your key or sign-in offers, and new work uses it at once. Claude can run on this repository's loop or on the Claude Agent SDK. **Use the settings** goes back. See [Switching while it runs](configuration.md#switching-while-it-runs).
+Which model answers now, then every provider with its keys and sign-in. **Sign in with ChatGPT** uses your plan, and **Sign in with OpenRouter** gives models of many providers from one account; both work from a phone. **Enter API key** saves a key for a provider: it is checked, used at once, and never shown again. **Test connection** asks a provider whether the key or sign-in and the model work, without spending tokens. **Use this provider** and **Change model** switch provider and model: pick one of the models your key or sign-in offers, and new work uses it at once. Claude can run on this repository's loop or on the Claude Agent SDK. **Use the one in the settings** goes back. See [Switching while it runs](configuration.md#switching-while-it-runs).
 
 When the browser runs on another machine than the agent, the last page of the ChatGPT sign-in does not load: paste its address into the form. Anthropic and Google do not let apps offer a sign-in for their plans, but you can enter the token of your own Claude plan; see [API key or subscription](configuration.md#api-key-or-subscription).
 
@@ -117,11 +119,11 @@ In the terminal: `nightporter chatgpt` and `nightporter openrouter`.
 
 ### Plugins
 
-What [watches outside services](plugins.md), with the last check, today's usage, problems and a button to check now.
+What [watches outside services](plugins.md), with the last check, today's usage, problems and a button to check now. The ones that are off are listed below.
 
 In the terminal: `nightporter plugin list`.
 
-<img src="assets/plugins-dark.webp" alt="A plugin with its last and next check" width="100%">
+<img src="assets/plugins-dark.webp" alt="A plugin with its last check" width="100%">
 
 ### Webhooks
 
@@ -139,7 +141,7 @@ Connecting a service takes a minute:
 
 ### Usage
 
-Runs, tokens and estimated spend by day and agent, and the optional prepaid wallet. A wallet entry says whether money was added, reserved for a run, spent, or given back after it. A run first reserves `MAX_BUDGET_USD_PER_RUN` ($2), so with less than that in the wallet no run starts, and every screen says so.
+How much of today's run and token limits is used, estimated spend by day and agent, and the optional prepaid wallet. A wallet entry says whether money was added, reserved for a run, spent, or given back after it. A run first reserves `MAX_BUDGET_USD_PER_RUN` ($2), so with less than that in the wallet no run starts, and every screen says so.
 
 In the terminal: `nightporter usage 7`.
 
@@ -147,7 +149,7 @@ In the terminal: `nightporter usage 7`.
 
 ### Policy
 
-[Permission rules](configuration.md#permission-rules) to add and remove, and what `policy.json` says.
+[Permission rules](configuration.md#permission-rules) to add and remove, and what the policy says when none of them applies.
 
 <picture><source media="(prefers-color-scheme: light)" srcset="assets/policy-light.webp"><img src="assets/policy-dark.webp" alt="Permission rules and the policy file" width="100%"></picture>
 
@@ -169,7 +171,7 @@ In the terminal: `nightporter audit verify`.
 
 ### Logs
 
-A search box looks through all events and messages, not only the ones on the page. Inbox events, with a retry for those the agent gave up on, and outgoing messages with when they were delivered or why not, and buttons to send one again or say whether it arrived. It says so when nothing is set up to deliver them.
+A search box looks through all events and messages, not only the ones on the page. **Events** are what reached the agent, with a retry for those it gave up on. **Messages** are what it sent, with when they were delivered or why not, and buttons to send one again or say whether it arrived. It says so when nothing is set up to deliver them.
 
 <img src="assets/logs-dark.webp" alt="The inbox" width="100%">
 
@@ -187,7 +189,7 @@ Bringing back a file a command deleted:
 
 ### System
 
-Host CPU, memory, load, swap, disk and process count (inside a container, the container's view and its cgroup limits), this process, the database and its write-ahead log, loop health and the queue, whether Discord and email are connected, and the remote-access posture with what to fix. It refreshes every 10 seconds.
+The version and what an update brings, who can reach the page and what to fix about it, whether Discord and email are connected, and whether the machine has room. **Technical details** holds the rest: load, swap and process count (inside a container, the container's view and its cgroup limits), this process, the database and its write-ahead log. A part of the agent that stopped working is named. It refreshes every 10 seconds.
 
 In the terminal: `nightporter system`, `nightporter doctor`.
 

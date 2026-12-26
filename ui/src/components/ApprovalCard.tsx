@@ -1,31 +1,21 @@
 import { useRef, useState, type RefObject } from "react";
 import { MAX_DENIAL_REASON, type ApprovalRow } from "../../../src/http/ui/types.js";
 import { api } from "../../../src/http/ui/contract.js";
-import { Ago } from "./Ago.js";
 import { call } from "../lib/api.js";
-import { decidedBy, describeCall } from "../lib/describe-call.js";
+import type { CallSummary } from "../lib/describe-call.js";
 import { DENIAL_FORM, forgetForm } from "../lib/drafts.js";
-import { keys, useAction, useMcpNames } from "../lib/queries.js";
+import { keys, useAction } from "../lib/queries.js";
 import { useRecordDraft } from "../lib/record-draft.js";
-import { browserHref, formatRoute, sessionHref } from "../lib/route.js";
+import { browserHref, sessionHref } from "../lib/route.js";
 import { Field, focusOnce } from "./form.js";
-import { Button, Disclosure, JsonBlock, StatusBadge } from "./primitives.js";
+import { HelpTip } from "./HelpTip.js";
+import { Button, Disclosure, JsonBlock } from "./primitives.js";
 
-/** The approval fields a card needs; the dashboard's rows are mapped to it. */
+/** The parts of a waiting call that are shown before it is decided. */
 export type ApprovalItem = Pick<
   ApprovalRow,
-  | "id"
-  | "sessionKey"
-  | "toolName"
-  | "arguments"
-  | "status"
-  | "createdAt"
-  | "expiresAt"
-  | "tainted"
-  | "note"
-  | "remember"
-> &
-  Partial<Pick<ApprovalRow, "result" | "reason" | "resolvedAt" | "resolvedBy">>;
+  "id" | "sessionKey" | "title" | "toolName" | "arguments" | "expiresAt" | "tainted" | "note" | "remember"
+>;
 
 /** The buttons under a waiting call. Deny stays one press; saying why is a second way to do it. */
 function Decide({
@@ -35,7 +25,7 @@ function Decide({
 }: {
   item: ApprovalItem;
   handover: boolean;
-  card: RefObject<HTMLElement | null>;
+  card: RefObject<HTMLDivElement | null>;
 }) {
   /** Null until the operator chooses to say why. */
   const form = useRecordDraft<{ reason: string | null }>(`${DENIAL_FORM}${item.id}`, { reason: null });
@@ -62,10 +52,13 @@ function Decide({
           : `Approved ${item.toolName}`,
     invalidates: [keys.approvals, keys.sessions, keys.session(item.sessionKey), keys.rules],
     onSuccess: () => forgetForm(`${DENIAL_FORM}${item.id}`),
-    // This card goes away: a keyboard carries on at the next one, on its title so that Enter decides nothing by accident.
+    // This row goes away: a keyboard carries on at the next one, where Enter opens it and decides nothing.
     next: () => {
-      const other = card.current?.nextElementSibling ?? card.current?.previousElementSibling;
-      (other?.querySelector("h3") ?? document.getElementById("main"))?.focus({ preventScroll: true });
+      const row = card.current?.closest("li");
+      const other = row?.nextElementSibling ?? row?.previousElementSibling;
+      (other?.querySelector<HTMLElement>(".row-cover") ?? document.getElementById("main"))?.focus({
+        preventScroll: true,
+      });
     },
   });
   const busy = decide.isPending || decide.isSuccess;
@@ -79,7 +72,7 @@ function Decide({
             decide.mutate("denied");
           }}
         >
-          <Field label="Why not, or what to do instead" hint="The agent reads this and carries on from it.">
+          <Field label="Tell the agent why, or what to do instead">
             <textarea
               rows={3}
               maxLength={MAX_DENIAL_REASON}
@@ -93,7 +86,7 @@ function Decide({
               {handover ? "Skip it and tell the agent" : "Deny and tell the agent"}
             </Button>
             <Button size="large" variant="ghost" disabled={busy} onClick={() => setReason(null)}>
-              Back
+              Cancel
             </Button>
           </div>
         </form>
@@ -134,63 +127,41 @@ function Decide({
         </div>
       )}
       {item.remember ? (
-        <p className="hint-block wrap">
-          “Always allow” adds a 90-day rule: {item.remember}. It never applies after a conversation has read untrusted
-          content. Remove it on the <a href={formatRoute({ view: "policy", param: null })}>Policy</a> page.
-        </p>
+        <div className="note-help">
+          <p className="meta wrap">“Always allow” adds a 90-day rule: {item.remember}.</p>
+          <HelpTip about="Always allow">
+            The rule never applies after a conversation has read untrusted content. You can remove it under Policy.
+          </HelpTip>
+        </div>
       ) : null}
     </>
   );
 }
 
 /**
- * A pending or decided tool call: what it does in words, the part to read
- * before deciding, and the exact stored arguments one click away. Approve and
- * Deny are large on a phone and both disabled while either request runs.
+ * A call that waits: the part to read before deciding, what may have shaped it, and the exact stored arguments one
+ * click away. The row above it says what it does. Approve and Deny are large on a phone and both disabled while either
+ * request runs.
  */
-export function ApprovalCard({ item }: { item: ApprovalItem }) {
-  const pending = item.status === "pending";
+export function ApprovalDetails({ item, summary }: { item: ApprovalItem; summary: CallSummary }) {
   const handover = /^(sdk:)?browser_handover$/.test(item.toolName);
-  const summary = describeCall(item.toolName, item.arguments, useMcpNames());
-  const card = useRef<HTMLElement>(null);
+  const card = useRef<HTMLDivElement>(null);
   return (
-    <article ref={card} className={pending ? "approval approval-pending" : "approval"}>
-      <div className="approval-head">
-        <h3 className="wrap" tabIndex={-1}>
-          {summary.title}
-        </h3>
-        {pending ? null : <StatusBadge status={item.status} />}
-      </div>
-      <p className="approval-meta">
-        <span className="mono">{item.toolName}</span>
-        <a href={sessionHref(item.sessionKey)} className="wrap">
-          {item.sessionKey}
-        </a>
-        <span>
-          asked <Ago at={item.createdAt} />
-        </span>
-        {pending ? (
-          <span>
-            expires <Ago at={item.expiresAt} />
-          </span>
-        ) : null}
-        {!pending && item.resolvedAt ? (
-          <span>
-            decided <Ago at={item.resolvedAt} />
-            {item.resolvedBy ? ` by ${decidedBy(item.resolvedBy)}` : ""}
-          </span>
-        ) : null}
-      </p>
-      {summary.facts.length ? (
-        <dl className="facts">
-          {summary.facts.map((fact) => (
-            <div key={`${fact.term}:${fact.value}`}>
-              <dt>{fact.term}</dt>
-              <dd>{fact.value}</dd>
-            </div>
-          ))}
-        </dl>
-      ) : null}
+    <div ref={card} className="approval">
+      <dl className="facts">
+        {summary.facts.map((fact) => (
+          <div key={`${fact.term}:${fact.value}`}>
+            <dt>{fact.term}</dt>
+            <dd>{fact.value}</dd>
+          </div>
+        ))}
+        <div>
+          <dt>Conversation</dt>
+          <dd>
+            <a href={sessionHref(item.sessionKey)}>{item.title ?? item.sessionKey}</a>
+          </dd>
+        </div>
+      </dl>
       {summary.body?.text ? (
         <pre className={summary.body.code ? "code code-short" : "code code-short code-prose"}>{summary.body.text}</pre>
       ) : null}
@@ -200,22 +171,17 @@ export function ApprovalCard({ item }: { item: ApprovalItem }) {
           <pre className="code code-short">{part.text}</pre>
         </div>
       ))}
-      {pending && item.note ? <p className="banner banner-warn">{item.note}</p> : null}
-      {pending && item.tainted && !handover ? (
+      {item.note ? <p className="banner banner-warn">{item.note}</p> : null}
+      {item.tainted && !handover ? (
         <p className="banner banner-warn">
           This conversation has read untrusted content, which may have shaped this request.
         </p>
       ) : null}
       <Disclosure summary="Exact arguments">
+        <p className="meta mono wrap">{item.toolName}</p>
         <JsonBlock value={item.arguments} />
       </Disclosure>
-      {item.result ? (
-        <Disclosure summary="Result">
-          <JsonBlock value={item.result} />
-        </Disclosure>
-      ) : null}
-      {!pending && item.reason ? <p className="wrap">You said: {item.reason}</p> : null}
-      {pending ? <Decide item={item} handover={handover} card={card} /> : null}
-    </article>
+      <Decide item={item} handover={handover} card={card} />
+    </div>
   );
 }

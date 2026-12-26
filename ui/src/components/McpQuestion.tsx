@@ -13,12 +13,12 @@ import {
   type ElicitationAnswer,
 } from "../lib/mcp-form.js";
 import { forgetForm, QUESTION_FORM } from "../lib/drafts.js";
-import { useAction } from "../lib/queries.js";
+import { useAction, useSessionName } from "../lib/queries.js";
 import { useRecordDraft } from "../lib/record-draft.js";
 import { sessionHref } from "../lib/route.js";
-import { Ago } from "./Ago.js";
 import { FormProblem } from "./FormProblem.js";
 import { Check, Field } from "./form.js";
+import { HelpTip } from "./HelpTip.js";
 import { Button } from "./primitives.js";
 
 type Given = ElicitationAnswer[string];
@@ -45,19 +45,20 @@ function QuestionField({
     return (
       <Check
         label={name}
-        {...(description ? { hint: description } : {})}
+        {...(description ? { help: description } : {})}
         checked={value === true}
         onChange={onChange}
       />
     );
-  const limits = limitsText(field);
+  const help = [description, limitsText(field)].filter(Boolean).join(" ");
   if (field.multiple && field.enumValues) {
     const chosen = Array.isArray(value) ? value : [];
     return (
       <fieldset className="checks">
-        <legend>{label}</legend>
-        {description ? <p className="hint wrap">{description}</p> : null}
-        {limits ? <p className="hint">{limits}</p> : null}
+        <legend>
+          {label}
+          {help ? <HelpTip about={label}>{help}</HelpTip> : null}
+        </legend>
         {field.enumValues.map((choice, at) => (
           <Check
             key={choice}
@@ -72,17 +73,7 @@ function QuestionField({
   const numeric = field.type === "number" || field.type === "integer";
   const moment = field.format === "date-time";
   return (
-    <Field
-      label={label}
-      hint={
-        description || limits ? (
-          <>
-            {description ? <span className="wrap">{description}</span> : null}
-            {limits ? <span>{limits}</span> : null}
-          </>
-        ) : undefined
-      }
-    >
+    <Field label={label} help={help}>
       {field.enumValues ? (
         <select required={field.required} defaultValue={start} onChange={(event) => onChange(event.target.value)}>
           <option value="">Choose…</option>
@@ -120,28 +111,25 @@ export function McpQuestion({ item }: { item: PublicElicitation }) {
     invalidates: [],
     onSuccess: () => forgetForm(`${QUESTION_FORM}${item.id}`),
   });
+  const name = useSessionName();
   const canDecline = item.requests.every((request) => request.prompt === undefined);
   const busy = answer.isPending || answer.isSuccess;
   return (
     <form
-      className="approval approval-pending"
+      className="approval approval-boxed"
       onSubmit={(event) => {
         event.preventDefault();
         if (!busy) answer.mutate("accept");
       }}
     >
-      <div className="approval-head">
-        <h3>{item.serverName} asks</h3>
-      </div>
-      <p className="approval-meta">
+      <h2>{item.serverName} asks a question</h2>
+      <p className="meta">
+        In{" "}
         <a className="wrap" href={sessionHref(item.sessionKey)}>
-          {item.sessionKey}
+          {name(item.sessionKey)}
         </a>
-        <span>
-          asked <Ago at={item.createdAt} />
-        </span>
       </p>
-      <p className="hint">
+      <p className="banner banner-warn">
         These words come from the server. Do not enter a password or key here unless you expected this question.
       </p>
       {item.error ? (

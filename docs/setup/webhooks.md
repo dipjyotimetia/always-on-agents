@@ -4,7 +4,7 @@ Let GitHub, GitLab, Stripe, Slack, Linear, Sentry and most other services send e
 
 ## Add one
 
-In the control UI, open [**Webhooks**](../control-ui.md#webhooks) and press **Add**: choose the service and its events, then copy the address and the secret into the service. The secret is shown once.
+In the control UI, open [**Webhooks**](../control-ui.md#webhooks) and press **Add webhook**: choose the service and its events, then copy the address and the secret into the service. The secret is shown once.
 
 Or in the terminal:
 

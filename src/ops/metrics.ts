@@ -129,19 +129,6 @@ export function getUsageReport(db: Db, days = 7, inboxId = "default"): UsageRow[
     .all(inboxId, firstDay(days));
 }
 
-/** The same sums over every agent and day. Reads only an index (read_run_log_day), so a dashboard can ask often. */
-export function getUsageTotals(db: Db, days = 7, inboxId = "default"): Omit<UsageRow, "day" | "agent"> {
-  return (
-    db
-      .query<Omit<UsageRow, "day" | "agent">, [string, string]>(
-        `SELECT COUNT(*) AS runs, COALESCE(SUM(tokens_in), 0) AS tokensIn, COALESCE(SUM(tokens_out), 0) AS tokensOut,
-            ROUND(COALESCE(SUM(cost_usd), 0), 4) AS costUsd
-     FROM run_log WHERE inbox_id = ? AND created_at >= ?`,
-      )
-      .get(inboxId, firstDay(days)) ?? { runs: 0, tokensIn: 0, tokensOut: 0, costUsd: 0 }
-  );
-}
-
 /** Values for the OpenTelemetry observable gauges; see observeRuntime in ops/telemetry.ts. */
 export function readRuntimeGauges(db: Db, config: Config, inboxId = "default"): RuntimeGauges {
   const backlog = getBacklogMetrics(db, config, inboxId);

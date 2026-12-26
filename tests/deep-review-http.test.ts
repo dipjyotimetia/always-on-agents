@@ -27,7 +27,7 @@ import { createDeferredCall, submitApproval } from "../src/permissions/defer.js"
 import { proposeSkill, rejectSkill, skillExists } from "../src/memory/skills.js";
 import { mcpFetch } from "../src/mcp/fetch.js";
 import { login } from "../src/operator/sessions.js";
-import { getUsageReport, getUsageTotals } from "../src/ops/metrics.js";
+import { getUsageReport } from "../src/ops/metrics.js";
 import { putVault } from "../src/vault/store.js";
 import { listWebhooks, saveWebhook } from "../src/webhooks/manage.js";
 import { verifyWebhook } from "../src/webhooks/verify.js";
@@ -867,7 +867,7 @@ describe("what the control UI says about a connection", () => {
     expect((await listWebhooks(runtime)).webhooks[0]?.secretProblem).toBe("vault:old has expired");
   });
 
-  it("counts the same whole days in the usage totals as in the bars", () => {
+  it("counts whole days in the usage report", () => {
     const add = (daysAgo: number, time: string) =>
       runtime.db.run(
         "INSERT INTO run_log (inbox_id, event_ids, outcome, tokens_in, created_at) VALUES ('default', '[]', 'silence', 1, ?)",
@@ -876,7 +876,6 @@ describe("what the control UI says about a connection", () => {
     add(7, "23:59:59.999");
     add(6, "00:00:00.000");
     add(0, "00:00:00.000");
-    expect(getUsageTotals(runtime.db, 7).runs).toBe(2);
     expect(getUsageReport(runtime.db, 7).map((row) => row.runs)).toEqual([1, 1]);
   });
 

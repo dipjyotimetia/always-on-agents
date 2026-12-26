@@ -25,7 +25,7 @@ gains only files.
 Goals
 
 1. Feature parity with the page it replaced: every view, action and keyboard shortcut.
-2. Add **Goals & outreach** (goals, heartbeat, offers and the outreach budget from PR 15).
+2. Add **Goals** (goals, heartbeat, offers and the outreach budget from PR 15).
 3. Real components, typed end to end against the server's read models.
 4. Keep the security posture: no inline code, no third-party origins, same auth and CSRF header, data rendered as text.
 5. Better phone use over Tailscale: bottom tab bar, large approve/deny targets, no horizontal scroll.
@@ -124,27 +124,26 @@ Every route is in `src/http/ui/contract.ts`. Goals and outreach use these:
 | `POST /api/goals/<slug>/status` | body `{ status }`, one of `GOAL_STATUSES`; validates slug with `GOAL_SLUG`; calls `setGoalStatus`; 404 for an unknown goal, 400 for a bad status |
 | `GET /api/outreach` | `{ state: OutreachState, config: { maxPerDay, hours, backoffDays }, sentLast24h, offers: Offer[] }` from `outreachState` and `listOffers` |
 | `POST /api/outreach/reopen` | body `{ topic }`; calls `reopenTopic`; returns `{ ok, reopened }` |
-| `GET /api/dashboard` | includes `goals: { active, total }` and `offers: { open }` |
 
 The operator may pause, resume, complete or abandon a goal and reopen a declined
 topic. Creating and editing goal text stays with the agent (code owns the file
-format); the UI shows a hint to ask the agent in a conversation.
+format); the UI links to a conversation to ask it in.
 
 ## 7. Information architecture
 
-Sidebar groups (desktop), in order:
+Groups in the sidebar, set apart by space and named only to a screen reader, in order:
 
 - **Operate**: Overview, Live runs, Conversations, Approvals (badge: pending count), Browser
-- **Plan**: Goals & outreach, Schedules
+- **Plan**: Goals, Schedules
 - **Capabilities**: Agents & skills, Memory, MCP servers (badge: open questions), Models, Plugins, Webhooks (badges: what does not work); Agents & skills has a badge for skills to review
 - **Govern**: Usage, Policy, Audit log, Secrets, Logs (badge: given-up events and unconfirmed deliveries), Checkpoints, System
 
 Routes: `#/overview`, `#/live`, `#/sessions[/<key>|/new conversation]`, `#/approvals`, `#/browser[/<page>]`, `#/goals[/<slug>]`,
 `#/schedules[/<routine>]`, `#/agents`, `#/memory[/<path>]`, `#/usage`, `#/policy`, `#/audit`, `#/secrets`,
-`#/logs[/<status>|/outbox]`, `#/mcp[/<id>|/new]`, `#/models`, `#/plugins`, `#/webhooks[/<name>|/new webhook]`, `#/checkpoints[/<id>]`, `#/system`. Unknown hashes go to Overview. What is selected is part of the route, so the back button works.
+`#/logs[/<status>|/outbox]`, `#/mcp[/<id>|/new]`, `#/models`, `#/plugins`, `#/webhooks[/<name>|/new webhook]`, `#/checkpoints[/<id>]`, `#/system`. Unknown hashes go to Overview. What is selected is part of the route, so the back button works. A tab, a filter and a search follow in a query, as in `#/live?show=errors`; they change the address in place, so Back leaves the view and does not undo each one (`useChoice`, `useFilter` and `useSearch` in `lib/use-route.ts`).
 
-Top bar: view title and one-line description, live-feed status pill, runtime
-status pill (running count, or paused), Pause/Resume agent button, theme toggle
+Top bar: view title, a link to the runs at work while there are any (not on the two
+screens that list them), Pause/Resume agent button, theme toggle
 (system, light, dark; stored in `localStorage` as `nightporter_theme`, applied as
 `data-theme` on `<html>`).
 
@@ -158,31 +157,33 @@ are at least 44px. Tables that do not fit collapse to stacked cards.
 
 Each view is a component under `views/`, loaded with its own query, and wrapped
 in an error boundary that shows the error and a Retry button without taking
-down the shell. Loading shows skeleton blocks, not a blank panel. Empty states
-say what would make the list non-empty.
+down the shell. Loading shows one skeleton in the shape of the screen
+(`ScreenSkeleton`), the same one until the data is there. A section with nothing
+in it is not shown, unless it is what the screen is about; an empty state has a
+button only when the operator can add what is missing.
 
 | View | Content | Actions |
 | --- | --- | --- |
-| Overview | Summary (state, daily run and token limits as meters, inbox, goals, spend, wallet); what waits for the operator (`lib/attention.ts`); Needs your decision and Running now when there is something; Live activity (last 40 feed items); Goals strip; Recent runs | Approve/Deny, open what a notice points to |
-| Live runs | Active run cards with turns, tokens, tool calls, current step; full feed with filters (all, tools, text, errors), pause-scroll toggle, subagent items indented by depth | Clear feed, open session |
-| Conversations | Session list with search; transcript with user/assistant bubbles and tool calls as disclosures; runs and events tabs; tainted banner | Send message (Enter sends, Shift+Enter newline), New conversation, Mark as trusted (confirm dialog) |
-| Approvals | Waiting cards that say what the call does (`lib/describe-call.ts`), with the command, message or new text of an edit open (and what it replaces under a label) and the exact arguments in a disclosure; every argument appears, if only cut short; History table with who decided | Approve, Always allow (only when the server offers a rule, with what it covers), Deny (button disabled while its request runs) |
+| Overview | What waits for the operator, in one list (`WaitingList`): calls to approve, each opening in its row, then the notices of `lib/attention.ts`; Runs: those at work, then the last twelve with their outcome | Approve/Deny, open what a notice points to, stop a run |
+| Live runs | Runs at work with their current step; background tasks; full feed with filters (all, tools, text, errors), a button to hold it, subagent items indented by depth | Stop a run or a task, clear the feed, open a conversation |
+| Conversations | Session list with search; transcript with user/assistant bubbles and tool calls as disclosures; runs and events tabs; a line when it read untrusted content | Send message (Enter sends, Shift+Enter newline), New conversation, Mark as trusted (confirm dialog) |
+| Approvals | The same list as on the Overview, with every waiting call. A row says what the call does (`lib/describe-call.ts`), with the command, message or new text of an edit open (and what it replaces under a label) and the exact arguments in a disclosure; every argument appears, if only cut short; Decided table with who decided; alerts on devices | Approve, Always allow (only when the server offers a rule, with what it covers), Deny (button disabled while its request runs) |
 | Browser | The agent's open pages and a picture of the chosen one | Open a page, take over, click and type, hand it back, close it |
-| Goals & outreach | Goals list grouped by status; detail with Outcome, Done when, Current state, Next step, provenance, created/updated; Heartbeat card (cron, last run, link to its session); Outreach card (allowed now or the reason, budget, hours, back-off) and offers table | Pause, Resume, Complete, Abandon (confirm); Reopen topic |
-| Schedules | Routines table (when it runs, in words; status, next due, last run), routine detail with form and recent runs, the heartbeat and dreaming when they are off, timers | New, Save, Run now, Pause/Resume, Delete (confirm), Turn on, Cancel a timer |
+| Goals | Goals list grouped by status; detail with Outcome, Done when, Current state and Next step, and a warning when untrusted content shaped it; Heartbeat (schedule, next and last run); offers table with the reason when none is allowed now, and the budget in its help | Pause, Resume, Complete, Abandon (confirm); Reopen topic |
+| Schedules | Routines table (when it runs, in words; next due, last run), routine detail with form and recent runs, the heartbeat and dreaming when they are off, timers | New, create, save, Run now, Pause/Resume, Delete (confirm), Turn on, Cancel a timer |
 | Agents & skills | Agent cards (model, tools, max turns, prompt disclosure); installed skills; pending skills with content | Install, Reject |
-| Memory | File tree with sizes; file content as monospace text | Edit, Delete (with the version that was read; refused when it changed) |
-| Usage | Day range tabs (7, 14, 30, 90); spend bar chart; totals; per-day table; wallet balance and ledger | Fund wallet (form and idempotency key kept until success, also when you leave the page) |
-| Policy | Permission rules with use counts and end dates; policy path, custom or default, rules rendered as key/value and JSON | Add rule, Remove |
+| Memory | File tree; file content as monospace text | Edit, Delete (with the version that was read; refused when it changed) |
+| Usage | Today's run and token limits as meters; day range tabs (7, 14, 30, 90); estimated spend, in total, by day as bars and by agent; wallet balance and ledger | Fund wallet (form and idempotency key kept until success, also when you leave the page) |
+| Policy | Permission rules with their last use and end date; the rules of the policy, what each tool does when none matches, and the tools that ask after untrusted content | Add rule, Remove |
 | Audit log | Decisions in words with who and when, newest first; tool calls (all, suspicious, refused) with outcome and flags; whether both chains are intact | Check the log (optionally against a noted hash) |
-| Secrets | 1Password status, catalog, vault entries, access audit | none |
+| Secrets | Catalog, with a warning when 1Password is needed and not set up; vault entries; access audit | none |
 | Logs | Inbox events in words with a status filter and the last error; outbox with the reason a delivery failed | Retry a given-up event; send a failed message again; say whether an uncertain one arrived |
 | MCP servers | Server list with state; detail with what the server offers and its settings (stored secrets are never shown); open questions | Add, save, test, sign in, remove (confirm), answer, decline |
 | Models | Providers with how each signs in and which one answers | Check, use, change the model, enter or remove a key, sign in with ChatGPT or OpenRouter, sign out |
-| Plugins | What is on, its state, last check and what is wrong with it | Check now |
+| Plugins | What is on, its last check and what is wrong with it; what is off | Check now |
 | Webhooks | Services with state and last event; detail with the address, how to set it up, the routines that start on it and its settings; a new secret once; entries with a mistake | Add, save, turn off, remove (confirm), new routine |
 | Checkpoints | Saved states of the workspace; files that differ from now, with their patch | Restore a file or everything (confirm; saves the current state first) |
-| System | Version and updates with release notes, host, storage, loops, queues, and who can reach the service, with findings | Check for updates |
+| System | Version and updates with release notes; who can reach the service, with findings; connections; CPU, memory, disks and backup, with the rest under Technical details | Check for updates |
 
 Refresh model: the Overview and Approvals queries refetch every 10 seconds and
 whenever a `run.end` or `tool.end` with `deferred` arrives on the live stream;
@@ -219,11 +220,11 @@ whatever the look:
 
 - One neutral palette in two themes: graphite (`--bg #0b0c0e`) and pale grey
   (`--bg #eceeee`), with semantic `--ok --warn --danger --info`.
-- 4px spacing scale (`--s1`..`--s8`), radii 10/18/24, one elevation for overlays.
+- 4px spacing scale (`--s1`..`--s8`), radii 10/18/24, one elevation for overlays and none for anything else.
 - Mono for ids, commands and tool names; tabular numerals in tables.
 - Status is never colour alone: a dot always has its word.
-- Motion: 120ms fades on overlays and toasts only; all disabled under
-  `prefers-reduced-motion`.
+- Motion: 160ms fades on overlays, toasts and colours only; all disabled under
+  `prefers-reduced-motion`. Nothing pulses or shimmers.
 - Focus: 2px accent outline on `:focus-visible`; dialogs trap focus (native
   `<dialog>`); the feed is `aria-live="off"` and toasts are `role="status"`.
 - Toasts sit at the bottom right, or at the top while a message box is on the
@@ -317,16 +318,15 @@ Parity with the current page (all kept)
   covers all twelve. Ctrl/Cmd+Enter sends a message, Enter makes a new line.
 - Conversations: operator messages unwrapped, "you approved/denied" entries,
   compacted-summary disclosure, `notify_user` shown as a reply, optimistic
-  "queued" bubble, "Working..." indicator while a run is active, scroll to the
-  newest message, list badges (pending approvals, tainted, cost), engine badge.
-- Overview: Wallet stat. Usage: "By agent" table.
+  "waiting" bubble, "Working" line while a run is active, scroll to the
+  newest message, list badges (pending approvals, untrusted content).
+- Usage: "By agent" table.
 - Live: per-session filter, `tool.start` folded into its `tool.end`, `turn`
   events hidden.
 - Shell: pending count in the tab title, confirmation before Pause, Sign out
   hidden under Tailscale sign-in, identity panel, gate hint for Tailscale and a
   message for a rejected secret.
-- Approvals: result disclosure in history. Schedules: Agent column, session
-  link, CLI hint. Policy: load-error state, defaults table, tainted-escalation
+- Approvals: result disclosure in history. Policy: load-error state, defaults table, tainted-escalation
   list. Secrets: catalog error and allowed-use column.
 
 Read `src/http/ui/page.ts` at the parent commit as the reference for anything
@@ -343,7 +343,7 @@ Rendering
    part changes, so a busy run renders the feed and the run cards and nothing
    else. `select` must return a value or an object the state already holds.
 2. Events are applied about eight times a second. Lists of them go through
-   `useDeferredValue`, and `FeedItem`, `RunCard` and `Bubble` are memoized.
+   `useDeferredValue`, and `FeedItem`, the rows of active runs and `Bubble` are memoized.
 3. `Disclosure` renders its content on the first opening. Do not rely on closed
    content being in the page.
 4. A conversation opens with its last 150 messages; "Show earlier messages" adds more.
@@ -365,41 +365,45 @@ The server compresses API answers over 1 KB with gzip and UI files with Brotli
 
 Look
 
-- **Panels** are translucent and never blurred, because a page can have dozens.
-  **Glass** (`--glass` with `--blur`) is only for what content moves under: the
-  phone tab bar, dialogs, the sheet and toasts. The top bar has no box: a blur
-  with a mask fades the page out under the title once it scrolls. Do not add
-  blur to a panel.
+- **Panels** are one flat colour, a step from the page: no border, shadow, gradient
+  or blur. **Glass** (`--glass` with `--blur`) is only for what content moves
+  under: the phone tab bar, dialogs, the sheet and toasts. The top bar has the
+  colour of the page.
 - Tokens are `light-dark(light, dark)`, so each colour is written once. This needs
   Chrome or Edge 123, Firefox 121 or Safari 17.5 (`cssTarget` in `vite.config.ts`).
-- `--panel` is see-through. Something that text scrolls under, such as a sticky
-  table header, uses `--solid`. Browsers with scroll-driven animations show that
+- Something that text scrolls under, such as a sticky table header, uses
+  `--solid`. Browsers with scroll-driven animations show that
   colour only once the table has scrolled; the others always do.
 - `prefers-reduced-transparency`, `prefers-contrast: more` and a browser without
-  `backdrop-filter` get `--solid` for the glass; the first two also turn the backdrop off; `prefers-contrast` also strengthens lines and muted text.
+  `backdrop-filter` get `--solid` for the glass; `prefers-contrast` also strengthens lines and muted text and draws an edge round each panel.
 - Body text stays at 4.5:1 or better on every surface.
 
 ## 16. Visual language
 
 These rules cover the control UI, the project site (`site/`) and the README banner.
 
-1. **Neutral first.** The backdrop is one soft light on graphite (dark) or pale
-   grey (light), with no coloured glow. Surfaces, links and buttons have no hue.
-   Lime (`--accent`, `--accent-fill`) is only for the brand mark, focus, and what
-   is live or measured: meters, a run in progress, today's bar.
-2. **One strong button per decision.** `variant="primary"` is ink on the page's
+1. **Neutral first.** The page is graphite (dark) or pale grey (light), with no
+   light, glow or gradient on it. Surfaces, links and buttons have no hue.
+   Lime (`--accent`, `--accent-fill`) is only for the brand mark, focus and what
+   is measured: meters and today's bar.
+2. **One strong button per screen.** `variant="primary"` is ink on the page's
    opposite. Everything beside it is a quiet fill or a ghost. No outlined buttons.
+   A form that is there to edit something fills its Save only once there is
+   something to save. A button names its act: "Create routine", not "Save".
 3. **No box in a box.** Cards on a page are panes of their own under a plain title
-   (`<Panel plain>`). Rows in a panel are split by hairlines, not borders. Figures
-   sit together in one strip (`Stats`).
-4. **Status is a dot and a word** (`Badge`), not a filled pill. Red text is only for
-   what failed. How many wait is a `Count`.
+   (`<Panel plain>`). Rows in a panel are split by space or a hairline.
+4. **A badge is an exception** (`Badge`, `State`): a dot and a word for what failed
+   or needs a look. A normal state, and one the operator chose, is plain text.
 5. **Type is Geist and Geist Mono** (SIL Open Font License), built into the page from
    `@fontsource-variable`, so it looks the same on every device and asks no other
    server. Weights are 450 to 550; size and space make the order, not bold. Labels
    are in sentence case, never spaced capitals.
 6. **One edge.** A panel's title, text and first table column start at `--pad`.
-7. The Overview shows the first three approvals and four notices, with a way to the rest.
+7. The Overview shows the first three approvals and four notices, with a way to the rest. A table shows its
+   first ten rows, unless the server pages it.
+8. **A row that opens something is a target as a whole** (`.row-cover`, and `href` or `opens` of `DataTable`), and
+   an arrow says so before the pointer is on it.
+9. **Bars are square and lines straight.** A bar for a day with nothing keeps a line, so that no day is missing.
 
 ## 17. Text from the agent, forms and messages
 
@@ -411,8 +415,13 @@ These rules cover the control UI, the project site (`site/`) and the README bann
    offers to discard them, and `settle` is called once saved. Name every secret field, so it is not kept.
 3. An action whose answer can be a no passes `refused` to `useAction`, so the message is not a green tick.
 4. A confirmation with `tone: "danger"` starts on Cancel. Anything that deletes a credential asks first.
-5. Say "conversation", not "session", and "read untrusted content", not "tainted".
-6. A list the server pages is searched on the server (`SearchBox`, `useDebounced`), never by filtering the loaded rows.
+5. Say "conversation", not "session", and "read untrusted content", not "tainted". A run's outcome is said with
+   `outcomeWord`, and a decision with `DECISIONS`, so each has one name on every screen.
+6. A list the server pages is searched on the server (`SearchBox`, `useSearch`), never by filtering the loaded rows.
 7. A new screen gets a line in `SCREENS` (`lib/jump.ts`), so that Jump to finds it.
 8. A notification on a device says how many wait and never what. The lock screen is not private.
 9. A box that scrolls calls `useScrollFocus`, so that the keyboard can reach it in every browser.
+10. A field has one label. What only some people need to know about it goes in `help`, behind a "?" (`HelpTip`). An
+    error, a warning or a step that has to be done is never in one: those are always on the page. So is what an
+    operator needs to judge a request: what it does, on what, and what may have shaped it.
+11. Words are not joined with a dot, a bar or a dash. Use a sentence, or two lines.

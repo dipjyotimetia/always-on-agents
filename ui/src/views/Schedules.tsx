@@ -7,8 +7,18 @@ import { DataTable } from "../components/DataTable.js";
 import { QueryView } from "../components/ErrorState.js";
 import { FormProblem } from "../components/FormProblem.js";
 import { Field, Select, Unsaved } from "../components/form.js";
+import { HelpTip } from "../components/HelpTip.js";
 import { IconBack, IconPlus } from "../components/icons.js";
-import { Badge, Button, Disclosure, EmptyState, Panel, Skeleton, StatusBadge } from "../components/primitives.js";
+import {
+  Button,
+  Disclosure,
+  EmptyState,
+  Outcome,
+  Panel,
+  ScreenSkeleton,
+  Skeleton,
+  Status,
+} from "../components/primitives.js";
 import { call } from "../lib/api.js";
 import { forgetForm } from "../lib/drafts.js";
 import { cronWords, schedule } from "../lib/format.js";
@@ -84,7 +94,7 @@ function EventFields({
   return (
     <>
       <div className="form-row">
-        <Field label="Event source" hint="email, plugin, or the name of a webhook.">
+        <Field label="Event source" help="email, plugin, or the name of a webhook.">
           <input
             required
             list="event-sources"
@@ -102,7 +112,7 @@ function EventFields({
             <option key={source} value={source} />
           ))}
         </datalist>
-        <Field label="At most, per hour" hint="More events wait their turn.">
+        <Field label="At most, per hour" help="More events wait their turn.">
           <input
             required
             type="number"
@@ -120,7 +130,10 @@ function EventFields({
           <fieldset key={condition.id} className="condition">
             <legend>{index === 0 ? "Only when" : "and"}</legend>
             <div className="form-row">
-              <Field label="Field">
+              <Field
+                label="Field"
+                help="An email has from, to, subject and text; a sender can be an address or @example.com. A plugin event has plugin, type and title. A webhook event has event, such as issues.opened, and data with what the service sent, such as data.repository.full_name."
+              >
                 <input
                   required
                   maxLength={200}
@@ -163,14 +176,12 @@ function EventFields({
           >
             Add a condition
           </Button>
+          <HelpTip about="Conditions">
+            They choose which events start the routine. They do not vouch for them: an event stays untrusted, so risky
+            steps still ask you.
+          </HelpTip>
         </div>
       ) : null}
-      <p className="hint-block">
-        An email has from, to, subject and text; a sender can be an address or @example.com. A plugin event has plugin,
-        type and title. A webhook event has event, such as issues.opened, and data with what the service sent, such as
-        data.repository.full_name. The event stays untrusted: conditions choose which events start the routine, they do
-        not vouch for them, so risky steps still ask you.
-      </p>
     </>
   );
 }
@@ -178,25 +189,26 @@ function EventFields({
 function CronField({ value, timeZone, onChange }: { value: string; timeZone: string; onChange(value: string): void }) {
   const words = cronWords(value);
   return (
-    <Field
-      label="Times"
-      hint={
-        <>
-          {words ? <b>{words.charAt(0).toUpperCase() + words.slice(1)}. </b> : null}Cron: minute hour day month weekday.
-          0 9 * * 1-5 is weekdays at 9:00, in the agent's time zone ({timeZone}).
-        </>
-      }
-    >
-      <input
-        required
-        className="mono"
-        maxLength={200}
-        autoComplete="off"
-        spellCheck={false}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-      />
-    </Field>
+    <div className="cron">
+      <Field
+        label="Times"
+        help={`Cron: minute, hour, day, month, weekday. 0 9 * * 1-5 is weekdays at 9:00. Times are in the agent's time zone, ${timeZone}.`}
+      >
+        <input
+          required
+          className="mono"
+          maxLength={200}
+          autoComplete="off"
+          spellCheck={false}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      </Field>
+      {/* What was typed, read back: cron is easy to get wrong. */}
+      <p className="meta" role="status">
+        {words ? `${words.charAt(0).toUpperCase()}${words.slice(1)}.` : ""}
+      </p>
+    </div>
   );
 }
 
@@ -246,7 +258,7 @@ function RoutineForm({
     >
       <div className="form-row">
         {routine ? null : (
-          <Field label="Name" hint="Letters, digits, hyphens and underscores.">
+          <Field label="Name">
             <input
               required
               maxLength={64}
@@ -280,7 +292,7 @@ function RoutineForm({
         ) : null}
       </div>
       {draft.start === "event" ? <EventFields draft={draft} sources={sources} change={change} /> : null}
-      <Field label="Instruction" hint="What each run does, and when it should stay silent.">
+      <Field label="Instruction" help="What each run does, and when it should stay silent.">
         <textarea
           required={!draft.skill}
           rows={5}
@@ -310,7 +322,7 @@ function RoutineForm({
       <FormProblem action={save} />
       <div className="actions">
         <Button type="submit" variant="primary" disabled={save.isPending}>
-          Save
+          {routine ? "Save changes" : "Create routine"}
         </Button>
         <Unsaved form={form} save={save} />
       </div>
@@ -328,15 +340,14 @@ function History({ name }: { name: string }) {
             rows={runs}
             rowKey={(row) => row.eventId}
             empty="It has not run yet."
+            href={(row) => sessionHref(row.sessionKey)}
             columns={[
-              { header: "When", className: "nowrap muted", render: (row) => <Ago at={row.createdAt} /> },
-              { header: "Status", render: (row) => <StatusBadge status={row.outcome ?? row.status} /> },
               {
-                header: "Conversation",
-                className: "wrap",
-                render: (row) => <a href={sessionHref(row.sessionKey)}>{row.sessionKey}</a>,
+                header: "Status",
+                render: (row) => (row.outcome ? <Outcome outcome={row.outcome} /> : <Status status={row.status} />),
               },
               { header: "Problem", className: "small wrap", render: (row) => row.error ?? "" },
+              { header: "When", className: "nowrap muted", render: (row) => <Ago at={row.createdAt} /> },
             ]}
           />
         )}
@@ -369,7 +380,7 @@ function ManagedForm({
   });
   if (managed.setBy)
     return (
-      <p className="hint-block">
+      <p>
         <span className="mono">{managed.setBy}</span> in the agent's settings says when it runs. Change it there and
         restart the agent.
       </p>
@@ -386,7 +397,7 @@ function ManagedForm({
       <FormProblem action={save} />
       <div className="actions">
         <Button type="submit" variant="primary" disabled={save.isPending}>
-          {routine?.status === "active" ? "Save" : "Turn on"}
+          {routine?.status === "active" ? "Save changes" : "Turn on routine"}
         </Button>
         <Unsaved form={form} save={save} />
       </div>
@@ -427,7 +438,7 @@ function RoutineDetail({
       await confirm({
         title: `Delete ${name}?`,
         body: "It stops running. Its past conversations stay.",
-        confirm: "Delete",
+        confirm: "Delete routine",
         tone: "danger",
       })
     )
@@ -438,7 +449,18 @@ function RoutineDetail({
       <div>{back}</div>
       <Panel
         title={managed?.name ?? routine?.name ?? "New routine"}
-        actions={routine ? <RoutineActions routine={routine} /> : undefined}
+        actions={
+          routine ? (
+            <>
+              <RoutineActions routine={routine} />
+              {managed ? null : (
+                <Button size="small" variant="danger" disabled={remove.isPending} onClick={() => void askRemove()}>
+                  Delete routine
+                </Button>
+              )}
+            </>
+          ) : undefined
+        }
       >
         <div className="stack-large">
           {routine?.status === "cancelled" ? (
@@ -453,7 +475,6 @@ function RoutineDetail({
                   <p className="prose">{routine.instruction}</p>
                 </Disclosure>
               ) : null}
-              <p className="hint">The agent brings this routine, so its instruction is fixed.</p>
             </>
           ) : (
             <RoutineForm
@@ -465,13 +486,6 @@ function RoutineDetail({
               onSaved={(saved) => navigate({ view: "schedules", param: saved })}
             />
           )}
-          {routine && !managed ? (
-            <div className="actions">
-              <Button variant="danger" disabled={remove.isPending} onClick={() => void askRemove()}>
-                Delete routine
-              </Button>
-            </div>
-          ) : null}
         </div>
       </Panel>
       {/* Gone while it is being deleted: a refresh would ask for the history of a routine that no longer exists. */}
@@ -484,16 +498,19 @@ function RoutineDetail({
 function Available({ managed }: { managed: readonly ManagedRoutine[] }) {
   if (managed.length === 0) return null;
   return (
-    <Panel title="Not turned on">
-      <ul className="problems">
+    <Panel title="Not turned on" flush>
+      <ul className="rows">
         {managed.map((item) => (
           <li key={item.name}>
-            <span>
-              <b>{item.name}</b> <span className="muted">{item.description}</span>
-            </span>
-            <a className="btn btn-small" href={routineHref(item.name)} aria-label={`Set up ${item.name}`}>
-              Set up
-            </a>
+            <div className="row">
+              <h3 className="row-title">
+                <a className="row-cover" href={routineHref(item.name)}>
+                  {item.name}
+                </a>
+              </h3>
+              <p className="row-note row-note-full">{item.description}</p>
+              <span className="chevron" aria-hidden="true" />
+            </div>
           </li>
         ))}
       </ul>
@@ -512,7 +529,7 @@ function CancelTimer({ timer }: { timer: TimerRow }) {
   if (timer.sessionKey?.startsWith("task:"))
     return (
       <a className="small nowrap" href={formatRoute({ view: "live", param: null })}>
-        part of a task
+        Open its task
       </a>
     );
   const ask = async () => {
@@ -526,7 +543,7 @@ function CancelTimer({ timer }: { timer: TimerRow }) {
   };
   return (
     <Button size="small" variant="ghost" disabled={cancel.isPending} onClick={() => void ask()}>
-      Cancel
+      Cancel timer
     </Button>
   );
 }
@@ -534,7 +551,7 @@ function CancelTimer({ timer }: { timer: TimerRow }) {
 export function Schedules({ route, navigate }: ViewProps) {
   const schedules = useSchedules();
   return (
-    <QueryView query={schedules} skeleton={<Skeleton lines={8} />}>
+    <QueryView query={schedules} skeleton={<ScreenSkeleton />}>
       {(data) =>
         route.param !== null ? (
           <RoutineDetail key={route.param} name={route.param} data={data} navigate={navigate} />
@@ -544,54 +561,42 @@ export function Schedules({ route, navigate }: ViewProps) {
               title="Routines"
               flush
               actions={
-                <>
-                  <span className="hint">Times are in {data.timeZone}</span>
-                  <Button
-                    size="small"
-                    icon={<IconPlus />}
-                    onClick={() => navigate({ view: "schedules", param: NEW_ROUTINE })}
-                  >
-                    New routine
-                  </Button>
-                </>
+                <a className="btn btn-small" href={routineHref(NEW_ROUTINE)}>
+                  <IconPlus />
+                  <span>New routine</span>
+                </a>
               }
             >
               <DataTable
                 wide
                 rows={data.routines}
                 rowKey={(row) => row.name}
-                empty="No routines yet. Add one here, or ask the agent to propose one."
+                empty="No routines yet."
+                href={(row) => routineHref(row.name)}
                 columns={[
-                  { header: "Name", render: (row) => <a href={routineHref(row.name)}>{row.name}</a> },
+                  { header: "Name", render: (row) => row.name },
                   {
                     header: "Runs",
                     className: "wrap",
                     render: (row) => <span title={row.cron ?? undefined}>{startsWhen(row)}</span>,
                   },
-                  { header: "Agent", render: (row) => row.agent ?? "—" },
                   {
                     header: "Next",
                     className: "nowrap",
                     render: (row) =>
-                      row.status !== "active" ? "—" : row.trigger ? "on an event" : <Ago at={row.dueAt} />,
+                      row.status !== "active" ? "paused" : row.trigger ? "on an event" : <Ago at={row.dueAt} />,
                   },
                   {
                     header: "Last run",
                     render: (row) =>
                       row.lastRun ? (
-                        <span className="inline">
-                          <StatusBadge status={row.lastRun.outcome} />{" "}
-                          <span className="muted small">
+                        <>
+                          <Outcome outcome={row.lastRun.outcome} />{" "}
+                          <span className="muted">
                             <Ago at={row.lastRun.createdAt} />
                           </span>
-                        </span>
-                      ) : (
-                        "—"
-                      ),
-                  },
-                  {
-                    header: "Status",
-                    render: (row) => <StatusBadge status={row.status === "active" ? "active" : "paused"} />,
+                        </>
+                      ) : null,
                   },
                   { header: "Actions", bare: true, render: (row) => <RoutineActions routine={row} /> },
                 ]}
@@ -600,26 +605,26 @@ export function Schedules({ route, navigate }: ViewProps) {
             <Available
               managed={data.managed.filter((item) => !data.routines.some((routine) => routine.name === item.name))}
             />
-            <Panel title="Timers and follow-ups" flush>
-              <DataTable
-                rows={data.timers}
-                rowKey={(row) => row.id}
-                empty="No pending timers. The agent sets them with schedule tools; they appear here until they fire."
-                columns={[
-                  { header: "Kind", render: (row) => <Badge tone="info">{row.kind}</Badge> },
-                  { header: "Due", className: "nowrap", render: (row) => <Ago at={row.dueAt} /> },
-                  { header: "Repeats", render: (row) => schedule(row.cron, row.everySeconds) },
-                  {
-                    header: "Conversation",
-                    className: "wrap",
-                    render: (row) =>
-                      row.sessionKey ? <a href={sessionHref(row.sessionKey)}>{row.sessionKey}</a> : "—",
-                  },
-                  { header: "What for", className: "wrap", render: (row) => eventSummary(row.payload) },
-                  { header: "Actions", bare: true, render: (row) => <CancelTimer timer={row} /> },
-                ]}
-              />
-            </Panel>
+            {data.timers.length ? (
+              <Panel title="Timers" flush>
+                <DataTable
+                  rows={data.timers}
+                  rowKey={(row) => row.id}
+                  columns={[
+                    { header: "What for", className: "wrap", render: (row) => eventSummary(row.payload) },
+                    { header: "Due", className: "nowrap", render: (row) => <Ago at={row.dueAt} /> },
+                    { header: "Repeats", render: (row) => schedule(row.cron, row.everySeconds) },
+                    {
+                      header: "Conversation",
+                      className: "wrap",
+                      render: (row) =>
+                        row.sessionKey ? <a href={sessionHref(row.sessionKey)}>{row.title ?? row.sessionKey}</a> : null,
+                    },
+                    { header: "Actions", bare: true, render: (row) => <CancelTimer timer={row} /> },
+                  ]}
+                />
+              </Panel>
+            ) : null}
           </div>
         )
       }

@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { freePort } from "./lib/free-port.js";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
+import { chromium, type Browser, type BrowserContext, type Locator, type Page } from "playwright-core";
 import { setPassword } from "../src/operator/sessions.js";
 import { createRuntime, type Runtime } from "../src/runtime/runtime.js";
 import { Link } from "../src/gateway/links.js";
@@ -491,7 +491,7 @@ async function checkTouch(page: Page, label: string): Promise<void> {
   const found: unknown = await page.evaluate(`(() => {
     const out = [];
     const name = (el) => el.tagName.toLowerCase() + " " + (el.getAttribute("aria-label") || el.textContent || el.id || "").trim().slice(0, 24);
-    for (const el of document.querySelectorAll(".btn, .icon-btn, .nav-link, .list-item, .tab, .tabs button, input, select, textarea, summary")) {
+    for (const el of document.querySelectorAll(".btn, .icon-btn, .nav-link, .list-item, .row, .tab, .tabs button, input, select, textarea, summary")) {
       const rect = el.getBoundingClientRect();
       if (rect.width === 0) continue;
       const target = el.closest(".check, .search") ?? el;
@@ -515,9 +515,17 @@ async function shot(page: Page, name: string, fullPage: boolean): Promise<void> 
 async function signIn(page: Page, base: string): Promise<void> {
   await page.goto(`${base}/ui#/overview`);
   await page.getByLabel("Password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Unlock" }).click();
+  await page.getByRole("button", { name: "Sign in" }).click();
   await page.locator(".shell").waitFor({ timeout: 10_000 });
   await settle(page);
+}
+
+/** A waiting call by its words, opened: only one is open at a time. */
+async function openCall(page: Page, hasText: string): Promise<Locator> {
+  const row = page.locator(".rows > li", { hasText });
+  const title = row.locator(".row-cover");
+  if ((await title.getAttribute("aria-expanded")) !== "true") await title.click();
+  return row;
 }
 
 async function visitAll(
@@ -552,38 +560,37 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   // Approve an approval.
   await page.goto(`${base}/ui#/approvals`);
   await settle(page);
-  const card = page.locator(".approval-pending", { hasText: "Invoice 2291" }).first();
+  const card = await openCall(page, "billing@vendor.example");
   await card.getByRole("button", { name: "Approve" }).click();
   await toast(/Approved send_external/);
   const decided = getDeferredCall(runtime.db, ids.approvalId)?.status;
   if (decided !== "approved" && decided !== "executed" && decided !== "failed") fail(`approve: status is ${decided}`);
 
-  // The conversation of a waiting call says so, and a decision leaves the keyboard at the next card.
+  // The conversation of a waiting call says so, and a decision leaves the keyboard at the next row.
   await page.goto(`${base}/ui#/sessions/ui%3Ainbox-triage`);
-  await page
-    .locator(".banner", { hasText: "1 action waits for your decision" })
-    .getByRole("link", { name: "Review" })
-    .click();
+  await page.locator(".banner", { hasText: "1 approval waits" }).getByRole("link", { name: "Open approvals" }).click();
   await page.waitForURL(/#\/approvals$/, { timeout: 4_000 });
   createDeferredCall(runtime.db, {
     sessionKey: "ui:disk",
     toolName: "run_command",
     args: { command: "df -h /mnt/smoke" },
   });
-  const last = page.locator(".approval-pending", { hasText: "df -h /mnt/smoke" });
+  const last = await openCall(page, "df -h /mnt/smoke");
   await last.getByRole("button", { name: "Deny", exact: true }).press("Enter");
   await last.waitFor({ state: "detached", timeout: 8_000 });
-  if (!(await page.locator(".approval h3:focus").count())) fail("approvals: a decision lost the focus");
+  if (!(await page.locator(".row-cover:focus").count())) fail("approvals: a decision lost the focus");
+  if (await page.locator(".row-cover[aria-expanded='true']").count())
+    fail("approvals: another call opened by itself after a decision");
 
   // A denial can say why, and the history keeps the reason.
   createDeferredCall(runtime.db, { sessionKey: "ui:disk", toolName: "run_command", args: { command: "rm smoke.log" } });
-  const refused = page.locator(".approval-pending", { hasText: "rm smoke.log" });
+  const refused = await openCall(page, "rm smoke.log");
   await refused.getByRole("button", { name: "Deny and say why" }).click();
   await page.keyboard.type("Keep the log until Friday.");
   await shot(page, "action-deny-reason", false);
   await refused.getByRole("button", { name: "Deny and tell the agent" }).click();
   await refused.waitFor({ state: "detached", timeout: 8_000 });
-  await page.locator("tr", { hasText: "ui:disk" }).first().locator("summary").click();
+  await page.locator("tr", { hasText: "Run a command" }).first().locator("summary").click();
   await page.getByText("You said: Keep the log until Friday.").waitFor({ timeout: 8_000 });
   await page.goto(`${base}/ui#/sessions/ui%3Adisk`);
   await page
@@ -609,10 +616,10 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await page.goto(`${base}/ui#/memory/notes/vendors.md`);
 
   // Correct what the agent remembers, then make it forget a file.
-  await page.getByRole("button", { name: "Edit" }).click();
+  await page.getByRole("button", { name: "Edit file" }).click();
   if (!(await page.locator(".split-detail textarea:focus").count())) fail("memory: Edit left the focus nowhere");
   await page.getByLabel("Contents").fill("# Vendors\n\nAcme bills on the 3rd.\n");
-  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Save file" }).click();
   await toast("Saved notes/vendors.md");
   if (readMemoryFile(runtime.config.memoryDir, "notes/vendors.md") !== "# Vendors\n\nAcme bills on the 3rd.\n")
     fail("memory: the edit was not saved");
@@ -620,25 +627,25 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   writeMemoryFile(runtime.config.memoryDir, "notes/old.md", "# Old\n\nStays a while.\n");
   await page.goto(`${base}/ui#/memory/notes/old.md`);
   // The agent changes the file while it is edited: the save is refused, and what is there now can be edited.
-  await page.getByRole("region", { name: "notes/old.md" }).getByRole("button", { name: "Edit" }).click();
+  await page.getByRole("region", { name: "notes/old.md" }).getByRole("button", { name: "Edit file" }).click();
   const contents = page.locator(".split-detail textarea");
   await contents.fill("# Old\n\nMine.\n");
   writeMemoryFile(runtime.config.memoryDir, "notes/old.md", "# Old\n\nGone soon.\n");
-  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByRole("button", { name: "Save file" }).click();
   await page.getByText("That did not work: this file changed since you opened it").waitFor({ timeout: 8_000 });
   await page.getByRole("button", { name: "Discard changes" }).click();
   for (let i = 0; i < 50 && !(await contents.inputValue()).includes("Gone soon."); i++) await page.waitForTimeout(100);
   if (!(await contents.inputValue()).includes("Gone soon.")) fail("memory: a refused edit still shows the old text");
   await page.getByRole("button", { name: "Cancel" }).click();
-  await page.getByRole("region", { name: "notes/old.md" }).getByRole("button", { name: "Delete" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+  await page.getByRole("region", { name: "notes/old.md" }).getByRole("button", { name: "Delete file" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete file" }).click();
   await toast("Deleted notes/old.md");
   if (existsSync(path.join(runtime.config.memoryDir, "notes/old.md"))) fail("memory: the file is still there");
 
   // Send a message in a new conversation; the mock brain answers with notify_user.
   await page.goto(`${base}/ui#/sessions`);
   await settle(page);
-  await page.getByRole("button", { name: "New" }).click();
+  await page.getByRole("button", { name: "New conversation" }).click();
   await page.locator("#composer").fill("What is on my plate today?");
   await page.locator("#composer").press("Control+Enter");
   await toast(/Sent/);
@@ -651,7 +658,7 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await page.getByRole("button", { name: /Pause agent/ }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Pause agent" }).click();
   await toast("Agent paused");
-  await page.locator(".pill", { hasText: "paused" }).waitFor({ timeout: 8_000 });
+  await page.locator(".notice", { hasText: "The agent is paused." }).waitFor({ timeout: 8_000 });
   if (!existsSync(runtime.config.stopPath)) fail("pause: STOP file missing");
   await shot(page, "action-paused", false);
   // A message from another device shows in the list and in its conversation while it waits, also after a reload.
@@ -663,11 +670,11 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   });
   await page.goto(`${base}/ui#/sessions`);
   await page.reload();
-  await page.locator(".split-list .list-item", { hasText: "ui:paused" }).click();
+  await page.locator(".split-list .list-item[href$='ui%3Apaused']").click();
   await page.locator(".msg-queued", { hasText: "Written while you were paused" }).waitFor({ timeout: 8_000 });
   await page.getByRole("button", { name: /Resume agent/ }).click();
   await toast("Agent resumed");
-  await page.locator(".pill", { hasText: "paused" }).waitFor({ state: "detached", timeout: 8_000 });
+  await page.locator(".notice").waitFor({ state: "detached", timeout: 8_000 });
   if (existsSync(runtime.config.stopPath)) fail("resume: STOP file still there");
   await page.locator(".msg-queued").waitFor({ state: "detached", timeout: 15_000 });
   await page.locator(".msg-user", { hasText: "Written while you were paused" }).waitFor({ timeout: 4_000 });
@@ -677,7 +684,7 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await settle(page);
   const only = page.getByLabel("Filter by conversation");
   await only.selectOption("ui:paused");
-  await page.getByRole("button", { name: "Clear" }).click();
+  await page.getByRole("button", { name: "Clear activity" }).click();
   await page.getByText("Nothing matches this filter yet.").waitFor({ timeout: 4_000 });
   if ((await only.inputValue()) !== "ui:paused") fail("live: a filter is on that the page does not show");
 
@@ -718,7 +725,7 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await page.goto(`${base}/ui#/overview`);
   await settle(page);
   await page.getByRole("button", { name: /^Show all/ }).click();
-  await page.locator(".notice", { hasText: "MCP server notebook could not start" }).waitFor({ timeout: 8_000 });
+  await page.getByRole("link", { name: "MCP server notebook could not start" }).waitFor({ timeout: 8_000 });
   await page.goto(`${base}/ui#/mcp`);
   await settle(page);
   const local = page.getByRole("region", { name: "On this machine" });
@@ -732,15 +739,20 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   // Fill in an MCP server's question, choosing several of one field. No run waits here for the answer.
   await page.goto(`${base}/ui#/mcp`);
   await settle(page);
-  if ((await page.getByLabel("Project").inputValue()) !== "Platform") fail("mcp: the default is not filled in");
-  const hours = page.getByLabel("Estimate");
+  if ((await page.getByRole("combobox", { name: "Project" }).inputValue()) !== "Platform")
+    fail("mcp: the default is not filled in");
+  const hours = page.getByRole("spinbutton", { name: "Estimate" });
   if ((await hours.inputValue()) !== "4") fail("mcp: the default number is not filled in");
-  await page.getByText("Hours of work, as a <b>rough</b> guess.").waitFor({ timeout: 4_000 });
-  await page.getByText("A whole number, 1 to 40.").waitFor({ timeout: 4_000 });
+  await page.getByRole("button", { name: "About Estimate" }).click();
+  await page
+    .getByRole("tooltip")
+    .filter({ hasText: "Hours of work, as a <b>rough</b> guess. A whole number, 1 to 40." })
+    .waitFor({ timeout: 4_000 });
+  await shot(page, "action-help-tip", false);
   await hours.fill("90");
   if ((await page.locator('input[type="number"]:invalid').count()) !== 1) fail("mcp: 90 of 40 is allowed");
   await hours.fill("6");
-  await page.getByLabel("Project").selectOption("Billing");
+  await page.getByRole("combobox", { name: "Project" }).selectOption("Billing");
   await page.getByLabel("Bug").check();
   await page.getByLabel("Operations").check();
   if (!(await page.getByLabel("Bug").isChecked())) fail("mcp: a second choice replaced the first");
@@ -756,11 +768,12 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   // Add, edit and remove an MCP server.
   await page.goto(`${base}/ui#/mcp/new`);
   await settle(page);
-  await page.getByLabel("Name", { exact: false }).first().fill("notes");
+  await page.getByLabel("Name", { exact: true }).fill("notes");
   await page.getByRole("textbox", { name: "Address" }).fill("https://notes.example/mcp");
   await page.getByLabel("Sign-in").selectOption("bearer");
   await page.getByRole("textbox", { name: "Token" }).fill("smoke-notes-token");
-  await page.getByRole("button", { name: "Add server" }).click();
+  // The list has a button with the same name, which opens this form.
+  await page.getByRole("region", { name: "New MCP server" }).getByRole("button", { name: "Add server" }).click();
   await toast("Saved notes");
   await page.waitForURL(/#\/mcp\/[0-9a-f-]{36}$/, { timeout: 8_000 });
   await page.getByRole("region", { name: "MCP server notes" }).getByLabel("Approval").selectOption("always");
@@ -770,7 +783,7 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   if (notes?.approval !== "always" || notes.secretsMaterial.token !== "smoke-notes-token")
     fail("mcp: edit lost a setting or the token");
   await shot(page, "action-mcp-saved", false);
-  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await page.getByRole("button", { name: "Remove server" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Remove server" }).click();
   await toast("Removed notes");
   if (loadMcpRuntimeByName(runtime.db, "notes")) fail("mcp: server still there");
@@ -778,21 +791,22 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   // Always allow a waiting call, then remove the rule it added.
   await page.goto(`${base}/ui#/approvals`);
   await settle(page);
-  const untrusted = page.locator(".approval-pending", { hasText: "Save the routine disk-watch" });
-  if (await untrusted.getByRole("button", { name: "Always allow" }).count())
+  const untrusted = await openCall(page, "Save the routine disk-watch");
+  if (await untrusted.getByRole("button", { name: "Always allow", exact: true }).count())
     fail("rules: always allow is offered for an untrusted conversation");
   await untrusted.getByText("read untrusted content").waitFor({ timeout: 4_000 });
   await shot(page, "action-always-allow", false);
-  await page
-    .locator(".approval-pending", { hasText: "Rotate the backup key" })
-    .getByRole("button", { name: "Always allow" })
+  await (
+    await openCall(page, "Rotate the backup key")
+  )
+    .getByRole("button", { name: "Always allow", exact: true })
     .click();
   await toast(/added a rule/);
   await page.goto(`${base}/ui#/policy`);
   await settle(page);
   const added = page.getByRole("row", { name: /mcp__tracker__create_issue/ });
   await shot(page, "action-rules", false);
-  await added.getByRole("button", { name: "Remove" }).click();
+  await added.getByRole("button", { name: "Remove rule" }).click();
   await toast("Rule removed");
   await page.getByText("Add a rule", { exact: true }).click();
   await page.getByLabel("Command contains").fill("terraform apply");
@@ -812,45 +826,44 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   // Create a routine that starts on an event, edit it, and delete it.
   await page.goto(`${base}/ui#/schedules`);
   await settle(page);
-  await page.getByRole("button", { name: "New routine" }).click();
-  await page.getByLabel("Name").fill("build-watch");
-  await page.getByLabel("Runs").selectOption("event");
-  await page.getByLabel("Event source").fill("ci");
+  await page.getByRole("link", { name: "New routine" }).click();
+  await page.getByLabel("Name", { exact: true }).fill("build-watch");
+  await page.getByRole("combobox", { name: "Runs" }).selectOption("event");
+  await page.getByLabel("Event source", { exact: true }).fill("ci");
   await page.getByRole("button", { name: "Add a condition" }).click();
   await page.getByLabel("Field", { exact: true }).fill("status");
-  await page.getByLabel("Value").fill("failed");
-  await page.getByLabel("Instruction").fill("Find out why the build failed and tell me in two lines.");
+  await page.getByLabel("Value", { exact: true }).fill("failed");
+  await page
+    .getByRole("textbox", { name: "Instruction" })
+    .fill("Find out why the build failed and tell me in two lines.");
   await shot(page, "action-routine-form", true);
-  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Create routine" }).click();
   await toast("Saved build-watch");
   await page.waitForURL(/#\/schedules\/build-watch$/, { timeout: 8_000 });
   insertEvent(runtime.db, { source: "ci", sourceId: "smoke:ci", payload: { status: "Failed" } });
   runtime.wake.signal();
-  await page
-    .getByRole("row", { name: /ephemeral:/ })
-    .first()
-    .waitFor({ timeout: 8_000 });
-  await page.getByLabel("At most, per hour").fill("2");
-  await page.getByRole("button", { name: "Save" }).click();
+  await page.locator(".panel", { hasText: "Recent runs" }).locator("tbody tr").first().waitFor({ timeout: 8_000 });
+  await page.getByLabel("At most, per hour", { exact: true }).fill("2");
+  await page.getByRole("button", { name: "Save changes" }).click();
   await page.locator(".toast", { hasText: "Saved build-watch" }).nth(1).waitFor({ timeout: 8_000 });
   if (!findRoutine(runtime.db, "build-watch")?.trigger_json?.includes('"maxPerHour":2'))
     fail("routines: the edit was not saved");
   await page.getByRole("button", { name: "Delete routine" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete routine" }).click();
   await toast("Deleted build-watch");
   if (findRoutine(runtime.db, "build-watch")) fail("routines: still there");
 
   // Turn on a routine the agent brings, at another time, and cancel a timer.
-  await page.getByRole("link", { name: "Set up dream" }).click();
-  await page.getByLabel("Times").fill("0 4 * * 1-5");
+  await page.getByRole("link", { name: "dream", exact: true }).click();
+  await page.getByLabel("Times", { exact: true }).fill("0 4 * * 1-5");
   await page.getByText("Weekdays at 04:00.").waitFor({ timeout: 4_000 });
-  await page.getByRole("button", { name: "Turn on" }).click();
+  await page.getByRole("button", { name: "Turn on routine" }).click();
   await toast("dream runs weekdays at 04:00");
   if (findRoutine(runtime.db, "dream")?.cron !== "0 4 * * 1-5") fail("dream: not turned on");
   await page.goto(`${base}/ui#/schedules`);
   await page
     .getByRole("row", { name: /Check whether the vendor replied/ })
-    .getByRole("button", { name: "Cancel" })
+    .getByRole("button", { name: "Cancel timer" })
     .click();
   await page.getByRole("dialog").getByRole("button", { name: "Cancel timer" }).click();
   await toast("Timer cancelled");
@@ -858,47 +871,48 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   // Add a webhook, see its secret once, turn it off and remove it.
   await page.goto(`${base}/ui#/webhooks`);
   await settle(page);
-  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByRole("button", { name: "Add webhook" }).click();
   await page.getByRole("combobox", { name: /^Service/ }).selectOption("gitlab");
   await page.getByRole("textbox", { name: /^Events/ }).fill("pipeline, issue.open");
   await shot(page, "action-webhook-form", true);
-  await page.getByRole("button", { name: "Add webhook" }).click();
+  await page.getByRole("region", { name: "New webhook" }).getByRole("button", { name: "Add webhook" }).click();
   await toast("Saved gitlab");
   await page.waitForURL(/#\/webhooks\/gitlab$/, { timeout: 8_000 });
   await page.getByText("Give the service this secret now.").waitFor({ timeout: 4_000 });
   await shot(page, "action-webhook-saved", true);
-  await page.getByLabel("Accept events").uncheck();
+  await page.getByLabel("Accept events", { exact: true }).uncheck();
   await page.getByRole("button", { name: "Save changes" }).click();
   await page.locator(".toast", { hasText: "Saved gitlab" }).nth(1).waitFor({ timeout: 8_000 });
   const gitlab = loadWebhooks(runtime.config.webhooksConfigPath).webhooks.get("gitlab");
   if (gitlab?.enabled !== false || gitlab.events.join() !== "pipeline,issue.open")
     fail("webhooks: the edit was not saved");
-  await page.getByRole("region", { name: "Webhook gitlab" }).getByRole("button", { name: "Remove" }).click();
+  await page.getByRole("region", { name: "Webhook gitlab" }).getByRole("button", { name: "Remove webhook" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Remove webhook" }).click();
   await toast("Removed gitlab");
   await page
     .getByRole("link", { name: /New routine for these events/ })
     .first()
     .click();
-  await page.getByLabel("Event source").waitFor({ timeout: 4_000 });
-  if ((await page.getByLabel("Event source").inputValue()) !== "github")
+  await page.getByLabel("Event source", { exact: true }).waitFor({ timeout: 4_000 });
+  if ((await page.getByLabel("Event source", { exact: true }).inputValue()) !== "github")
     fail("webhooks: the new routine does not start on github");
 
   // Start a sign-in to a model provider, see where to go, and cancel it.
   await page.goto(`${base}/ui#/models`);
   await settle(page);
-  await page.getByRole("button", { name: "Sign in with OpenRouter" }).click();
+  await page.getByRole("button", { name: "Sign in with OpenRouter", exact: true }).click();
   await toast("Open the sign-in page to continue");
   const signInPage = await page.getByRole("link", { name: "Open the sign-in page" }).getAttribute("href");
   if (!signInPage?.startsWith("https://openrouter.ai/auth?code_challenge=")) fail("models: no sign-in address");
-  if (!(await page.getByRole("button", { name: "Finish" }).isDisabled())) fail("models: finished without a code");
+  if (!(await page.getByRole("button", { name: "Finish sign-in" }).isDisabled()))
+    fail("models: finished without a code");
   await shot(page, "action-model-sign-in", true);
-  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("button", { name: "Cancel sign-in" }).click();
   await toast("Sign-in cancelled");
-  await page.getByRole("button", { name: "Sign in with OpenRouter" }).waitFor({ timeout: 4_000 });
+  await page.getByRole("button", { name: "Sign in with OpenRouter", exact: true }).waitFor({ timeout: 4_000 });
 
   // Switch provider: the check fails, nothing changes until it is forced, and the settings come back.
-  await page.getByRole("button", { name: "Use", exact: true }).click();
+  await page.getByRole("button", { name: "Use this provider" }).click();
   await page.getByRole("combobox", { name: /^Model/ }).fill("gemini-smoke");
   await page.getByRole("button", { name: "Switch to Google Gemini" }).click();
   await page.getByText("could not reach 127.0.0.1:9").waitFor({ timeout: 8_000 });
@@ -907,15 +921,15 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await page.getByRole("button", { name: "Switch anyway" }).click();
   await toast("New work uses gemini-smoke");
   if (runtime.brain.label?.model !== "gemini-smoke") fail("models: the agent did not switch");
-  await page.getByRole("button", { name: "Use the settings" }).click();
+  await page.getByRole("button", { name: "Use the one in the settings" }).click();
   await toast("Back to the settings");
   if (runtime.brain.label?.provider !== "mock") fail("models: the settings did not come back");
 
   // Enter a key: the provider cannot be asked, so nothing is kept until it is forced. Then replace and remove it.
   const gemini = page.getByRole("region", { name: /^Google Gemini/ });
   await gemini.getByRole("button", { name: "Replace API key" }).click();
-  await gemini.getByLabel("Google Gemini API key").fill("smoke-gemini-key");
-  await gemini.getByRole("button", { name: "Save", exact: true }).click();
+  await gemini.getByLabel("Google Gemini API key", { exact: true }).fill("smoke-gemini-key");
+  await gemini.getByRole("button", { name: "Save key" }).click();
   await gemini.getByText("could not reach 127.0.0.1:9").waitFor({ timeout: 8_000 });
   if (runtime.config.geminiApiKey !== "made-up") fail("models: kept a key that was not checked");
   await shot(page, "action-model-key", true);
@@ -933,12 +947,12 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await page.goto(`${base}/ui#/checkpoints/${ids.checkpointId}`);
   await settle(page);
   await page.getByRole("button", { name: "Restore report.md" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Restore", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Restore file" }).click();
   await toast("Restored report.md");
   if (!readFileSync(files("report.md"), "utf8").includes("2 late")) fail("checkpoints: report.md was not restored");
   if (existsSync(files("old/draft.md"))) fail("checkpoints: another file was restored too");
   await page.getByRole("button", { name: "Restore the whole workspace" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Restore", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Restore workspace" }).click();
   await toast("Restored the workspace");
   if (!existsSync(files("old/draft.md")) || !existsSync(files("notes/disputes.md")))
     fail("checkpoints: the workspace is not as expected");
@@ -948,14 +962,28 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   // Edits in a form that is not saved are still there after a look elsewhere, until they are discarded.
   await page.goto(`${base}/ui#/schedules/new%20routine`);
   await settle(page);
-  await page.getByLabel("Instruction").fill("half an instruction");
+  await page.getByRole("textbox", { name: "Instruction" }).fill("half an instruction");
   await page.goto(`${base}/ui#/usage`);
   await settle(page);
   await page.goto(`${base}/ui#/schedules/new%20routine`);
   await settle(page);
-  if ((await page.getByLabel("Instruction").inputValue()) !== "half an instruction") fail("schedules: lost the edits");
+  if ((await page.getByRole("textbox", { name: "Instruction" }).inputValue()) !== "half an instruction")
+    fail("schedules: lost the edits");
   await page.getByRole("button", { name: "Discard changes" }).click();
-  if ((await page.getByLabel("Instruction").inputValue()) !== "") fail("schedules: did not discard the edits");
+  if ((await page.getByRole("textbox", { name: "Instruction" }).inputValue()) !== "")
+    fail("schedules: did not discard the edits");
+
+  // A search in the address is used, also when the screen is open already, and what is typed is put there.
+  await page.goto(`${base}/ui#/logs?q=first-search`);
+  await settle(page);
+  const search = page.getByLabel("Search events");
+  if ((await search.inputValue()) !== "first-search") fail("logs: a search in the address is not used");
+  await page.goto(`${base}/ui#/logs?q=second-search`);
+  await page.waitForTimeout(1_000);
+  if ((await search.inputValue()) !== "second-search" || !page.url().endsWith("?q=second-search"))
+    fail("logs: a new address did not replace the search");
+  await search.fill("third");
+  await page.waitForURL(/#\/logs\?q=third$/, { timeout: 4_000 }).catch(() => fail("logs: the address has no search"));
 
   // The audit log holds all of it, and checks out.
   await page.goto(`${base}/ui#/audit`);
@@ -986,13 +1014,13 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   // Change a goal's status, then put it back.
   await page.goto(`${base}/ui#/goals/${ids.goalSlug}`);
   await settle(page);
-  await page.locator(".split-detail").getByRole("button", { name: "Pause", exact: true }).click();
+  await page.locator(".split-detail").getByRole("button", { name: "Pause goal" }).click();
   await toast(`Goal ${ids.goalSlug} is now paused`);
   if (readGoal(runtime.config.memoryDir, ids.goalSlug)?.status !== "paused") fail("goal: not paused");
-  await page.locator(".split-detail").getByRole("button", { name: "Complete" }).click();
+  await page.locator(".split-detail").getByRole("button", { name: "Complete goal" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Mark completed" }).click();
   await toast(`Goal ${ids.goalSlug} is now completed`);
-  await page.locator(".split-detail").getByRole("button", { name: "Resume" }).click();
+  await page.locator(".split-detail").getByRole("button", { name: "Resume goal" }).click();
   await toast(`Goal ${ids.goalSlug} is now active`);
   if (readGoal(runtime.config.memoryDir, ids.goalSlug)?.status !== "active") fail("goal: not active again");
 
@@ -1095,7 +1123,7 @@ async function stopRuns(page: Page, base: string, runtime: Runtime, label: strin
   } finally {
     brain.complete = answer;
   }
-  await page.getByRole("button", { name: "Stop and send now" }).click();
+  await page.getByRole("button", { name: "Stop and send now", exact: true }).click();
   await page.locator(".toast", { hasText: "Stopped. The agent reads your message next." }).waitFor({ timeout: 8_000 });
   await page
     .locator(".msg-agent", { hasText: `Only this week, please (${label})` })
@@ -1108,14 +1136,14 @@ async function stopRuns(page: Page, base: string, runtime: Runtime, label: strin
 async function findUpdate(page: Page, base: string): Promise<void> {
   await page.goto(`${base}/ui#/system/updates`);
   const panel = page.locator("#updates");
-  await panel.getByRole("button", { name: "Check now" }).click();
-  await panel.getByText("99.1.0 available").waitFor({ timeout: 8_000 });
+  await panel.getByRole("button", { name: "Check for updates" }).click();
+  await panel.getByText("Version 99.1.0 is available.").waitFor({ timeout: 8_000 });
   await panel.getByText("Start in half the time").waitFor({ timeout: 4_000 });
   if (await panel.getByText("hidden smoke text").count()) fail("updates: shows the download table");
   await page.goto(`${base}/ui#/overview`);
   // The notice, not the message that the check just showed. It is the last one, and only the first few show.
   await page.getByRole("button", { name: /^Show all/ }).click();
-  await page.locator(".notice", { hasText: "Version 99.1.0 is available" }).waitFor({ timeout: 8_000 });
+  await page.getByRole("link", { name: "Version 99.1.0 is available" }).waitFor({ timeout: 8_000 });
   await page.locator(".sidebar").getByText("Update available").waitFor({ timeout: 4_000 });
 }
 
@@ -1126,10 +1154,10 @@ async function loseDiscord(page: Page, base: string, { db }: Runtime): Promise<v
   await page.goto(`${base}/ui#/overview`);
   await settle(page);
   discord.down("Discord does not accept the bot token. Set DISCORD_BOT_TOKEN again and restart the agent.", true);
-  const notice = page.locator(".notice", { hasText: "Discord is not connected" });
+  const notice = page.getByRole("link", { name: "Discord is not connected" });
   await notice.waitFor({ timeout: 8_000 });
   await shot(page, "action-connection-lost", false);
-  await notice.getByRole("link", { name: "See details" }).click();
+  await notice.click();
   const refused = page.locator("#connections").getByText("refused", { exact: true });
   await refused.waitFor({ timeout: 8_000 });
   await settle(page);
@@ -1183,7 +1211,7 @@ async function takeOver(page: Page, base: string, runtime: Runtime, handoverId: 
   await page.goto(`${base}/ui#/approvals`);
   await settle(page);
   await shot(page, `${label}-approval`, false);
-  await page.getByRole("link", { name: "Open the browser" }).tap();
+  await (await openCall(page, "Enter the code from your phone")).getByRole("link", { name: "Open the browser" }).tap();
   await page.getByRole("button", { name: "Take over" }).tap();
   const screen = page.locator(".screen-held");
   await screen.waitFor({ timeout: 8_000 });
@@ -1292,7 +1320,7 @@ async function goWrong(browser: Browser, base: string, { db }: Runtime): Promise
     // The server notices at its next ping at the latest.
     await page.locator(".gate-error").waitFor({ timeout: 20_000 });
     await page.getByLabel("Password").fill(PASSWORD);
-    await page.getByRole("button", { name: "Unlock" }).click();
+    await page.getByRole("button", { name: "Sign in" }).click();
     await box.waitFor();
     if ((await box.inputValue()) !== "keep this") fail("trouble: an expired session lost an unsent message");
     await page.goto(`${base}/ui#/usage`);
@@ -1464,7 +1492,7 @@ async function main(): Promise<number> {
         // One column: a list opens its detail as a screen, and Back returns to the list.
         await page.goto(`${base}/ui#/sessions`);
         await settle(page);
-        await page.locator(".split-list .list-item", { hasText: "ui:vendor" }).tap();
+        await page.locator(".split-list .list-item[href$='ui%3Avendor']").tap();
         await page.locator(".split-list").waitFor({ state: "hidden", timeout: 4_000 });
         await page.locator(".split-detail").getByRole("button", { name: "Back" }).tap();
         await page.locator(".split-list").waitFor({ state: "visible", timeout: 4_000 });
@@ -1478,8 +1506,9 @@ async function main(): Promise<number> {
         await stopRuns(page, base, runtime, "phone");
       }
       if (size.name === "desktop") {
+        const live = page.waitForResponse("**/api/stream*", { timeout: 8_000 });
         await page.reload();
-        await page.locator(".pill", { hasText: "Live feed" }).waitFor({ timeout: 8_000 });
+        await live;
         await settle(page);
         // Something changes while the session ends. The page must not ask about it and log a 401.
         await page.route("**/api/auth/logout", async (route) => {

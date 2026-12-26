@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { api } from "../../../src/http/ui/contract.js";
 import type {
   CheckpointDetail,
@@ -10,58 +10,38 @@ import { Ago } from "../components/Ago.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
 import { QueryView } from "../components/ErrorState.js";
 import { IconBack } from "../components/icons.js";
-import { Badge, Button, Disclosure, EmptyState, Skeleton } from "../components/primitives.js";
+import { HelpTip } from "../components/HelpTip.js";
+import { Button, Disclosure, EmptyState, Panel, ScreenSkeleton, Skeleton } from "../components/primitives.js";
 import { call } from "../lib/api.js";
-import { dateTime, plural, type Tone } from "../lib/format.js";
+import { dateTime, plural } from "../lib/format.js";
 import { selectRunning, useLiveState } from "../lib/live.js";
 import { splitPatch, type PatchLine } from "../lib/patch.js";
 import { keys, useAction, useCheckpoint, useCheckpoints } from "../lib/queries.js";
 import { formatRoute, type ViewProps } from "../lib/route.js";
 import { useListScroll } from "../lib/use-route.js";
 
-const CHANGES: Record<CheckpointFile["change"], { label: string; tone: Tone }> = {
-  added: { label: "new since", tone: "info" },
-  changed: { label: "changed", tone: "warn" },
-  deleted: { label: "deleted since", tone: "bad" },
-};
+/** What happened to a file since; that it changed is what the list is about. */
+const CHANGES: Record<CheckpointFile["change"], string> = { added: "new", changed: "", deleted: "deleted" };
 
 function CheckpointList({ data, selected }: { data: CheckpointsResponse; selected: string | null }) {
   return (
     <section className="panel split-list" aria-label="Checkpoints">
-      {data.problem ? (
-        <p className="banner banner-bad wrap" role="alert">
-          {data.problem}
-        </p>
-      ) : null}
-      {data.enabled ? null : (
-        <p className="banner banner-warn">Checkpoints are turned off (CHECKPOINTS=false), so no new ones are made.</p>
-      )}
-      {data.checkpoints.length === 0 ? (
-        <EmptyState>
-          No checkpoints yet. The agent saves the workspace before it writes a file or runs a command that may change
-          one.
-        </EmptyState>
-      ) : (
-        <ul className="list">
-          {data.checkpoints.map((row) => (
-            <li key={row.id}>
-              <a
-                className="list-item"
-                href={formatRoute({ view: "checkpoints", param: row.id })}
-                aria-current={row.id === selected ? "true" : undefined}
-              >
-                <span className="list-title wrap">{title(row.label)}</span>
-                <span className="list-meta">
-                  <span>
-                    <Ago at={row.at} />
-                  </span>
-                  <span className="mono">{row.id}</span>
-                </span>
-              </a>
-            </li>
-          ))}
-        </ul>
-      )}
+      <ul className="list">
+        {data.checkpoints.map((row) => (
+          <li key={row.id}>
+            <a
+              className="list-item"
+              href={formatRoute({ view: "checkpoints", param: row.id })}
+              aria-current={row.id === selected ? "true" : undefined}
+            >
+              <span className="list-title wrap">{title(row.label)}</span>
+              <span className="list-meta">
+                <Ago at={row.at} />
+              </span>
+            </a>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }
@@ -97,7 +77,6 @@ function FileChange({
   onRestore(): void;
   busy: boolean;
 }) {
-  const { label, tone } = CHANGES[file.change];
   return (
     <li className="file-change">
       <Disclosure
@@ -105,7 +84,7 @@ function FileChange({
         summary={
           <>
             <span className="mono wrap">{file.path}</span>
-            <Badge tone={tone}>{label}</Badge>
+            {CHANGES[file.change] ? <span className="muted">{CHANGES[file.change]}</span> : null}
             {file.added === null ? null : (
               <span className="muted small nowrap">
                 +{file.added} −{file.removed}
@@ -123,7 +102,7 @@ function FileChange({
       {/* A file the checkpoint does not have cannot be taken from it. */}
       {file.change === "added" ? null : (
         <Button size="small" disabled={busy} aria-label={`Restore ${file.path}`} onClick={onRestore}>
-          Restore
+          Restore file
         </Button>
       )}
     </li>
@@ -133,7 +112,7 @@ function FileChange({
 /** A few changes are shown at once; a long list opens closed. */
 const OPEN_FILES = 4;
 
-function Changes({ detail }: { detail: CheckpointDetail }) {
+function Changes({ detail, children }: { detail: CheckpointDetail; children: ReactNode }) {
   const confirm = useConfirm();
   const running = useLiveState(selectRunning);
   const patches = useMemo(() => splitPatch(detail.patch ?? ""), [detail.patch]);
@@ -141,11 +120,10 @@ function Changes({ detail }: { detail: CheckpointDetail }) {
     run: (file: string | undefined) =>
       call(api.restoreCheckpoint, { params: { id: detail.id }, body: file === undefined ? {} : { file } }),
     success: (result, file) =>
-      `Restored ${file ?? "the workspace"}${result.savedAs ? `. What was there before is in checkpoint ${result.savedAs}` : ""}`,
+      `Restored ${file ?? "the workspace"}${result.savedAs ? ". What was there before is the newest checkpoint now" : ""}`,
     invalidates: [keys.checkpoints],
   });
   const restorable = detail.files.filter((file) => file.change !== "added").length;
-  const created = detail.files.length - restorable;
   const ask = async (file?: string) => {
     const ok = await confirm({
       title: file === undefined ? "Restore the whole workspace?" : `Restore ${file}?`,
@@ -156,25 +134,21 @@ function Changes({ detail }: { detail: CheckpointDetail }) {
         "The workspace as it is now is saved as a new checkpoint first, so you can undo this.",
         ...(running ? ["The agent is working right now and may change files again. Pause it first to be sure."] : []),
       ].join(" "),
-      confirm: "Restore",
-      tone: "warn",
+      confirm: file === undefined ? "Restore workspace" : "Restore file",
     });
     if (ok) restore.mutate(file);
   };
-  if (detail.files.length === 0) return <EmptyState>Nothing has changed since this checkpoint.</EmptyState>;
+  if (detail.files.length === 0)
+    return <EmptyState action={children}>Nothing has changed since this checkpoint.</EmptyState>;
   return (
     <div className="stack-large">
       <div className="actions">
-        <Button variant="warn" disabled={restore.isPending || restorable === 0} onClick={() => void ask()}>
+        <Button disabled={restore.isPending || restorable === 0} onClick={() => void ask()}>
           Restore the whole workspace
         </Button>
-        <span className="hint">
-          {restorable ? plural(restorable, "file differs", "files differ") : "Nothing to bring back"}
-          {created ? `, ${plural(created, "file is", "files are")} new since` : ""}
-          {detail.moreFiles ? `, and ${plural(detail.moreFiles, "more file")} not listed` : ""}
-        </span>
+        {children}
       </div>
-      {detail.patch === null ? <p className="hint-block">The changes are too large to show as text here.</p> : null}
+      {detail.patch === null ? <p className="muted">The changes are too large to show as text here.</p> : null}
       <ul className="file-changes">
         {detail.files.map((file) => (
           <FileChange
@@ -187,11 +161,22 @@ function Changes({ detail }: { detail: CheckpointDetail }) {
           />
         ))}
       </ul>
+      {detail.moreFiles ? <p className="muted">{plural(detail.moreFiles, "more file")} not listed.</p> : null}
     </div>
   );
 }
 
-function Detail({ row, id, onBack }: { row: CheckpointRow | undefined; id: string; onBack(): void }) {
+function Detail({
+  row,
+  id,
+  workspace,
+  onBack,
+}: {
+  row: CheckpointRow | undefined;
+  id: string;
+  workspace: string;
+  onBack(): void;
+}) {
   const detail = useCheckpoint(id);
   const known = detail.data ?? row;
   return (
@@ -200,23 +185,24 @@ function Detail({ row, id, onBack }: { row: CheckpointRow | undefined; id: strin
         <Button variant="ghost" size="small" className="back" icon={<IconBack />} onClick={onBack}>
           Back
         </Button>
-        <div className="chat-title">
-          <h2 className="wrap">{known ? title(known.label) : id}</h2>
-          <p className="list-meta">
-            {known ? <span>{dateTime(known.at)}</span> : null}
-            <span className="mono">{id}</span>
-          </p>
-        </div>
+        <h2 className="wrap" title={id}>
+          {known ? title(known.label) : id}
+        </h2>
+        {known ? <p className="meta">{dateTime(known.at)}</p> : null}
       </header>
       <div className="panel-body">
         <QueryView query={detail} skeleton={<Skeleton lines={6} />}>
-          {(data) => <Changes detail={data} />}
+          {(data) => (
+            <Changes detail={data}>
+              <Button variant="ghost" disabled={detail.isFetching} onClick={() => void detail.refetch()}>
+                Compare again
+              </Button>
+              <HelpTip about="Restoring">
+                It brings files back. It does not undo commands, messages or anything outside {workspace}.
+              </HelpTip>
+            </Changes>
+          )}
         </QueryView>
-        <div className="actions">
-          <Button size="small" disabled={detail.isFetching} onClick={() => void detail.refetch()}>
-            {detail.isFetching ? "Comparing…" : "Compare again"}
-          </Button>
-        </div>
       </div>
     </section>
   );
@@ -231,30 +217,40 @@ export function Checkpoints({ route, navigate }: ViewProps) {
   const rows = checkpoints.data?.checkpoints;
   if (rows?.[0] && !rows.some((row) => row.id === opened)) setOpened(rows[0].id);
   return (
-    <QueryView query={checkpoints} skeleton={<Skeleton lines={8} block />}>
+    <QueryView query={checkpoints} skeleton={<ScreenSkeleton split />}>
       {(data) => {
         const id = route.param ?? opened;
         return (
           <div className="grid">
-            <div className="split" data-detail={route.param ? "true" : "false"}>
-              <CheckpointList data={data} selected={id} />
-              {id ? (
+            {data.problem ? (
+              <p className="banner banner-bad wrap" role="alert">
+                {data.problem}
+              </p>
+            ) : null}
+            {data.enabled ? null : (
+              <p className="banner banner-warn">
+                Checkpoints are turned off (CHECKPOINTS=false), so no new ones are made.
+              </p>
+            )}
+            {id ? (
+              <div className="split" data-detail={route.param ? "true" : "false"}>
+                <CheckpointList data={data} selected={id} />
                 <Detail
                   key={id}
                   id={id}
                   row={data.checkpoints.find((row) => row.id === id)}
+                  workspace={data.workspace}
                   onBack={() => navigate({ view: "checkpoints", param: null })}
                 />
-              ) : (
-                <section className="panel split-detail">
-                  <EmptyState>Select a checkpoint to see what changed since.</EmptyState>
-                </section>
-              )}
-            </div>
-            <p className="hint-block">
-              What changed in <span className="mono wrap">{data.workspace}</span> since each checkpoint. A restore
-              brings files back; it does not undo commands, messages or anything outside this folder.
-            </p>
+              </div>
+            ) : (
+              <Panel label="Checkpoints">
+                <EmptyState>
+                  No checkpoints yet. The agent saves the workspace before it writes a file or runs a command that may
+                  change one.
+                </EmptyState>
+              </Panel>
+            )}
           </div>
         );
       }}

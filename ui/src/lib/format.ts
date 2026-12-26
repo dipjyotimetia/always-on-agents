@@ -1,9 +1,10 @@
 import { showHidden } from "../../../src/http/ui/text.js";
+import type { Decision } from "../../../src/http/ui/types.js";
 import { serverNow } from "./server-time.js";
 
 /** Formatters shared by every view. Pure; `now` is a parameter so tests are stable. */
 
-export type Tone = "ok" | "warn" | "bad" | "info" | "neutral";
+export type Tone = "neutral" | "warn" | "bad";
 
 export function dur(seconds: number): string {
   const s = Math.max(0, Math.round(seconds));
@@ -80,60 +81,40 @@ export function prettyJson(value: unknown): string {
   }
 }
 
-/** Status words to badge tones. Status is never shown by colour alone: badges carry the word. */
+/** What needs a look. Everything else, also a state the operator chose, is neutral and shown as plain text. */
+const TONES: Readonly<Record<string, Tone>> = {
+  uncertain: "warn",
+  inferred_untrusted: "warn",
+  failed: "bad",
+  failed_approval: "bad",
+  dead: "bad",
+  error: "bad",
+  aborted: "bad",
+};
+
+/** The tone of a status word. A tone is never shown by colour alone: the badge carries the word. */
 export function tone(status: string | null | undefined): Tone {
-  const s = status ?? "";
-  if (
-    [
-      "done",
-      "sent",
-      "executed",
-      "executed_approval",
-      "active",
-      "notified",
-      "answered",
-      "approved",
-      "completed",
-      "allow",
-      "accepted",
-      "used",
-      "verified",
-      "user",
-    ].includes(s)
-  )
-    return "ok";
-  if (
-    [
-      "pending",
-      "running",
-      "sending",
-      "deferred",
-      "ask",
-      "uncertain",
-      "paused",
-      "requested",
-      "reopened",
-      "inferred_untrusted",
-    ].includes(s)
-  )
-    return "warn";
-  if (
-    [
-      "failed",
-      "failed_approval",
-      "dead",
-      "denied",
-      "expired",
-      "error",
-      "cancelled",
-      "deny",
-      "aborted",
-      "declined",
-      "abandoned",
-    ].includes(s)
-  )
-    return "bad";
-  return "neutral";
+  return TONES[status ?? ""] ?? "neutral";
+}
+
+/** What a rule or the policy decides about a call. */
+export const DECISIONS: Readonly<Record<Decision, string>> = {
+  ask: "Ask me first",
+  deny: "Never allow",
+  allow: "Always allow",
+};
+
+const OUTCOMES: Readonly<Record<string, string>> = {
+  silence: "nothing to report",
+  deferred: "asked for approval",
+  executed_approval: "did the approved action",
+  failed_approval: "approved action failed",
+  error: "failed",
+};
+
+/** How a run ended, in the words every list of runs uses. */
+export function outcomeWord(outcome: string): string {
+  return OUTCOMES[outcome] ?? label(outcome);
 }
 
 const EVENT_STATUS: Readonly<Record<string, string>> = { pending: "waiting", failed: "trying again", dead: "gave up" };

@@ -8,19 +8,6 @@ html {
   background: var(--bg);
 }
 
-/* The backdrop the glass sits on: one light from above, and its reflection. Fixed on its own layer, so scrolling never repaints it. */
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  background:
-    radial-gradient(100vmax 62vmax at 36% -20%, var(--light-1), transparent 72%),
-    radial-gradient(72vmax 52vmax at 104% 108%, var(--light-2), transparent 70%);
-  pointer-events: none;
-  will-change: transform;
-}
-
 html,
 body {
   margin: 0;

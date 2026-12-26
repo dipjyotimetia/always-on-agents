@@ -3,7 +3,7 @@ import { useRef, useState, type MouseEvent, type PointerEvent, type SubmitEvent 
 import { api } from "../../../src/http/ui/contract.js";
 import type { BrowserAction, BrowserFrame, BrowserKey, BrowserPoint, BrowserTab } from "../../../src/http/ui/types.js";
 import { ErrorState, QueryView } from "../components/ErrorState.js";
-import { Badge, Button, EmptyState, Panel, Skeleton } from "../components/primitives.js";
+import { Badge, Button, EmptyState, Panel, ScreenSkeleton, Skeleton } from "../components/primitives.js";
 import { useToast } from "../lib/toast.js";
 import { call, errorText } from "../lib/api.js";
 import { invalidate, keys, useAction, useBrowserFrame, useBrowserTabs } from "../lib/queries.js";
@@ -31,12 +31,12 @@ export function Browser({ route, navigate }: ViewProps) {
   const next = route.param === null ? (selected?.key ?? null) : null;
   if (next !== stay) setStay(next);
   return (
-    <QueryView query={tabs} skeleton={<Skeleton lines={8} />}>
+    <QueryView query={tabs} skeleton={<ScreenSkeleton />}>
       {(view) => {
         if (!view.enabled)
           return (
-            <Panel title="Browser">
-              <EmptyState>Browser control is turned off. Set BROWSER=true to use it.</EmptyState>
+            <Panel label="Browser">
+              <EmptyState>The browser is off. Set BROWSER=true and restart the agent to use it.</EmptyState>
             </Panel>
           );
         return (
@@ -52,11 +52,7 @@ export function Browser({ route, navigate }: ViewProps) {
                     aria-current={tab === selected ? "page" : undefined}
                   >
                     <span className="browser-tab-name">{tabName(tab)}</span>
-                    {tab.handover ? (
-                      <Badge tone="warn">your turn</Badge>
-                    ) : tab.held ? (
-                      <Badge tone="info">yours</Badge>
-                    ) : null}
+                    {tab.handover ? <Badge tone="warn">your turn</Badge> : null}
                   </a>
                 ))}
               </nav>
@@ -64,11 +60,11 @@ export function Browser({ route, navigate }: ViewProps) {
             {selected ? (
               <Screen key={selected.key} tab={selected} />
             ) : (
-              <Panel title="Pages">
+              <Panel label="Pages">
                 <EmptyState>
                   {route.param === null
-                    ? "The agent has no page open. Open one above to sign in somewhere: the agent stays signed in there afterwards."
-                    : "That page is closed. If the agent still needs you, it will open the page again and ask."}
+                    ? "No page is open. Open one to sign in somewhere: the agent stays signed in there afterwards."
+                    : "That page is closed. If the agent still needs you, it opens the page again and asks."}
                 </EmptyState>
               </Panel>
             )}
@@ -103,14 +99,14 @@ function OpenPage({ onOpened }: { onOpened(): void }) {
         value={url}
         onChange={(event) => setUrl(event.target.value)}
         aria-label="Address to open"
-        placeholder="Open a page yourself, such as x.com"
+        placeholder="x.com"
         inputMode="url"
         autoCapitalize="none"
         autoComplete="off"
         spellCheck={false}
       />
       <Button type="submit" disabled={open.isPending || !url.trim()}>
-        {open.isPending ? "Opening…" : "Open"}
+        Open page
       </Button>
     </form>
   );
@@ -202,27 +198,29 @@ function Screen({ tab }: { tab: BrowserTab }) {
   };
   return (
     <Panel
-      title={
-        tab.key === OWN_TAB ? (
-          "Your tab"
-        ) : (
-          <a className="wrap" href={sessionHref(tab.key)}>
-            {tab.key}
-          </a>
-        )
+      title={tabName(tab)}
+      help={
+        held
+          ? "What you type is not stored. The page goes back to the agent after 10 minutes without a tap."
+          : "Take over to click and type. The agent leaves the page alone until you hand it back."
       }
       actions={
         <>
+          {tab.key === OWN_TAB ? null : (
+            <a className="btn btn-ghost btn-small" href={sessionHref(tab.key)}>
+              Open conversation
+            </a>
+          )}
           {held ? (
-            <Button disabled={control.isPending} onClick={() => control.mutate(false)}>
-              {tab.key === OWN_TAB ? "Stop" : "Hand back"}
+            <Button size="small" disabled={control.isPending} onClick={() => control.mutate(false)}>
+              {tab.key === OWN_TAB ? "Stop controlling" : "Hand back"}
             </Button>
           ) : (
-            <Button variant="primary" disabled={control.isPending} onClick={() => control.mutate(true)}>
+            <Button size="small" variant="primary" disabled={control.isPending} onClick={() => control.mutate(true)}>
               Take over
             </Button>
           )}
-          <Button variant="ghost" disabled={close.isPending} onClick={() => close.mutate(undefined)}>
+          <Button size="small" variant="ghost" disabled={close.isPending} onClick={() => close.mutate(undefined)}>
             Close page
           </Button>
         </>
@@ -287,7 +285,7 @@ function Screen({ tab }: { tab: BrowserTab }) {
                 draggable={false}
               />
             </button>
-            {shown.note ? <p className="hint">{shown.note}</p> : null}
+            {shown.note ? <p>{shown.note}</p> : null}
             {held ? (
               <Controls
                 act={input.mutate}
@@ -296,11 +294,7 @@ function Screen({ tab }: { tab: BrowserTab }) {
                 dragging={dragging}
                 onDragging={setDragging}
               />
-            ) : (
-              <p className="hint">
-                You are watching. Take over to click and type; the agent leaves the page alone until you hand it back.
-              </p>
-            )}
+            ) : null}
           </>
         ) : query.isError ? null : (
           <Skeleton lines={6} />
@@ -358,11 +352,7 @@ function Controls({
         </Button>
       </form>
       <div className="chips">
-        <Button
-          variant={dragging ? "primary" : "default"}
-          aria-pressed={dragging}
-          onClick={() => onDragging(!dragging)}
-        >
+        <Button aria-pressed={dragging} onClick={() => onDragging(!dragging)}>
           Drag or hold
         </Button>
         {KEYS.map(({ key, label }) => (
@@ -376,13 +366,8 @@ function Controls({
         <Button onClick={() => act({ type: "reload" })}>Reload</Button>
       </div>
       {dragging ? (
-        <p className="hint">
-          Drag or press on the picture. The page gets the same movement once you let go, so hold as long as it asks.
-        </p>
+        <p role="status">Drag or press on the picture. The page gets the same movement once you let go.</p>
       ) : null}
-      <p className="hint">
-        What you type is not stored. The page goes back to the agent after 10 minutes without a tap.
-      </p>
     </div>
   );
 }

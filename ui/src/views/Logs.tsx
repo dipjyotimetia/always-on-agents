@@ -1,18 +1,16 @@
-import { useState } from "react";
 import type { DeliveryDecision, EventRow, OutboxRow } from "../../../src/http/ui/types.js";
 import { api } from "../../../src/http/ui/contract.js";
 import { Ago } from "../components/Ago.js";
 import { useConfirm, type ConfirmOptions } from "../components/ConfirmDialog.js";
 import { DataTable } from "../components/DataTable.js";
 import { LoadMore, QueryView } from "../components/ErrorState.js";
-import { Badge, Button, Disclosure, JsonBlock, Panel, Skeleton, StatusBadge, Tabs } from "../components/primitives.js";
+import { Button, Disclosure, EventStatus, JsonBlock, Panel, Skeleton, Status, Tabs } from "../components/primitives.js";
 import { SearchBox } from "../components/SearchBox.js";
 import { call } from "../lib/api.js";
 import { eventSummary } from "../lib/describe-call.js";
-import { eventStatus, tone } from "../lib/format.js";
 import { keys, useAction, useEvents, useOutbox } from "../lib/queries.js";
 import { sessionHref, type ViewProps } from "../lib/route.js";
-import { useDebounced } from "../lib/use-debounced.js";
+import { useSearch } from "../lib/use-route.js";
 
 const STATUSES = ["", "pending", "running", "failed", "dead", "done"] as const;
 type StatusFilter = (typeof STATUSES)[number];
@@ -34,7 +32,7 @@ function RetryButton({ event }: { event: EventRow }) {
   });
   return (
     <Button size="small" disabled={retry.isPending} onClick={() => retry.mutate(undefined)}>
-      Retry
+      Retry event
     </Button>
   );
 }
@@ -43,7 +41,7 @@ function Inbox({ status, setStatus, q }: { status: StatusFilter; setStatus(statu
   const events = useEvents(status, q);
   return (
     <Panel
-      title="Inbox events"
+      label="Events"
       flush
       actions={
         <Tabs<StatusFilter>
@@ -59,16 +57,17 @@ function Inbox({ status, setStatus, q }: { status: StatusFilter; setStatus(statu
           <DataTable
             rows={data.events}
             wide
+            paged
+            opens
             rowKey={(row) => row.id}
             empty={
               q
                 ? `No ${status ? `event in “${STATUS_LABELS[status]}”` : "event"} says “${q}”.`
                 : status
                   ? `No events are in “${STATUS_LABELS[status]}”.`
-                  : "No events yet. Webhooks, messages, timers and approvals all arrive here."
+                  : "No events yet."
             }
             columns={[
-              { header: "#", num: true, render: (row) => row.id },
               {
                 header: "Event",
                 className: "cell-payload",
@@ -78,23 +77,23 @@ function Inbox({ status, setStatus, q }: { status: StatusFilter; setStatus(statu
                   </Disclosure>
                 ),
               },
-              { header: "Source", render: (row) => <Badge>{row.source}</Badge> },
+              { header: "Source", render: (row) => row.source },
               {
                 header: "Conversation",
                 className: "wrap",
-                render: (row) => (row.sessionKey ? <a href={sessionHref(row.sessionKey)}>{row.sessionKey}</a> : "—"),
+                render: (row) =>
+                  row.sessionKey ? <a href={sessionHref(row.sessionKey)}>{row.title ?? row.sessionKey}</a> : null,
               },
               {
                 header: "Status",
                 className: "cell-status",
                 render: (row) => (
                   <>
-                    <Badge tone={tone(row.status)}>{eventStatus(row.status)}</Badge>
+                    <EventStatus status={row.status} />
                     {row.lastError && row.status !== "done" ? <p className="cell-error">{row.lastError}</p> : null}
                   </>
                 ),
               },
-              { header: "Tries", num: true, render: (row) => `${row.attempts}/${row.maxAttempts}` },
               { header: "When", className: "nowrap muted", render: (row) => <Ago at={row.createdAt} /> },
               {
                 header: "Actions",
@@ -142,14 +141,13 @@ function DeliveryActions({ row }: { row: OutboxRow }) {
       </Button>
       <Button
         size="small"
-        variant="warn"
         disabled={resolve.isPending}
         onClick={() =>
           void ask("missing", {
             title: "Send this message again?",
             body: "The connection broke while it was being sent. If it did arrive, the receiver gets it twice, so check first.",
             confirm: "Send again",
-            tone: "warn",
+            tone: "danger",
           })
         }
       >
@@ -173,8 +171,8 @@ function Message({ text }: { text: string }) {
 function Outbox({ q }: { q: string }) {
   const outbox = useOutbox(q);
   return (
-    <Panel title="Outgoing messages" flush>
-      <QueryView query={outbox} skeleton={<Skeleton lines={6} />}>
+    <Panel label="Messages" flush>
+      <QueryView query={outbox} skeleton={<Skeleton lines={8} />}>
         {(data) => (
           <>
             {data.receiver ? null : (
@@ -186,30 +184,26 @@ function Outbox({ q }: { q: string }) {
             <DataTable
               rows={data.outbox}
               wide
+              paged
               rowKey={(row) => row.id}
-              empty={
-                q ? `No message says “${q}”.` : "Nothing sent yet. Notifications and approved messages are queued here."
-              }
+              empty={q ? `No message says “${q}”.` : "No messages sent yet."}
               columns={[
-                { header: "#", num: true, render: (row) => row.id },
                 { header: "Message", className: "cell-message", render: (row) => <Message text={row.body} /> },
-                { header: "Channel", render: (row) => <Badge>{row.channel}</Badge> },
+                { header: "Channel", render: (row) => row.channel },
                 {
                   header: "Status",
                   className: "cell-status",
                   render: (row) => (
                     <>
-                      <StatusBadge status={row.status} />
+                      <Status status={row.status} />
                       {row.error ? <p className="cell-error">{row.error}</p> : null}
                     </>
                   ),
                 },
-                { header: "Tries", num: true, render: (row) => row.attempts },
-                { header: "Queued", className: "nowrap muted", render: (row) => <Ago at={row.createdAt} /> },
                 {
-                  header: "Delivered",
+                  header: "When",
                   className: "nowrap muted",
-                  render: (row) => (row.sentAt ? <Ago at={row.sentAt} /> : "—"),
+                  render: (row) => <Ago at={row.sentAt ?? row.createdAt} />,
                 },
                 { header: "Actions", bare: true, render: (row) => <DeliveryActions row={row} /> },
               ]}
@@ -227,25 +221,20 @@ export function Logs({ route, navigate }: ViewProps) {
   const box = route.param === "outbox" ? "outbox" : "inbox";
   const status = STATUSES.find((value) => value === route.param) ?? "";
   // Kept when switching between the two, to look for the same thing in both.
-  const [search, setSearch] = useState("");
-  const q = useDebounced(search.trim());
+  const { typed, settled: q, search } = useSearch(route);
   return (
     <div className="grid">
       <div className="view-tabs">
         <Tabs<"inbox" | "outbox">
-          label="Direction"
+          label="Log"
           value={box}
           onChange={(next) => navigate({ view: "logs", param: next === "outbox" ? "outbox" : null })}
           options={[
-            { value: "inbox", label: "Inbox" },
-            { value: "outbox", label: "Outbox" },
+            { value: "inbox", label: "Events" },
+            { value: "outbox", label: "Messages" },
           ]}
         />
-        <SearchBox
-          label={box === "outbox" ? "Search all messages" : "Search all events"}
-          value={search}
-          onChange={setSearch}
-        />
+        <SearchBox label={box === "outbox" ? "Search messages" : "Search events"} value={typed} onChange={search} />
       </div>
       {box === "outbox" ? (
         <Outbox q={q} />

@@ -1,96 +1,76 @@
 import { DataTable } from "../components/DataTable.js";
 import { QueryView } from "../components/ErrorState.js";
-import { Badge, EmptyState, KeyValue, Panel, Skeleton, StatusBadge } from "../components/primitives.js";
+import { Panel, ScreenSkeleton } from "../components/primitives.js";
 import { RulesPanel } from "../components/RulesPanel.js";
+import { DECISIONS } from "../lib/format.js";
 import { usePolicy } from "../lib/queries.js";
 
 export function Policy() {
   const policy = usePolicy();
   return (
-    <QueryView query={policy} skeleton={<Skeleton lines={8} />}>
+    <QueryView query={policy} skeleton={<ScreenSkeleton />}>
       {(view) => {
-        const source = (
-          <Panel title="Source">
-            <KeyValue
-              items={[
-                { term: "File", value: view.path, mono: true },
-                {
-                  term: "Using",
-                  value: view.custom
-                    ? "your policy.json, merged over the defaults"
-                    : "built-in defaults (no policy.json yet)",
-                },
-              ]}
-            />
-          </Panel>
-        );
-        if (view.policy === null) {
+        if (view.policy === null)
           return (
             <div className="grid">
-              {source}
-              <RulesPanel />
-              <Panel title="Could not load policy.json">
-                <p className="banner banner-bad">
-                  The runtime keeps using the last good copy until the file parses again.
-                </p>
-                <pre className="code">{view.error}</pre>
+              <Panel title="policy.json has a mistake">
+                <div className="stack">
+                  <p>The agent keeps to the rules from before until {view.path} can be read again.</p>
+                  <pre className="code">{view.error}</pre>
+                </div>
               </Panel>
+              <RulesPanel />
             </div>
           );
-        }
         const { rules, defaults, escalateWhenTainted } = view.policy;
         const defaultRows = Object.entries(defaults).map(([tool, decision]) => ({ tool, decision }));
         return (
           <div className="grid">
-            {source}
             <RulesPanel />
-            <Panel title="Rules in the policy" flush actions={<span className="hint">First match wins</span>}>
-              <DataTable
-                wide
-                rows={rules}
-                // Their order is what they mean, and the file may hold the same rule twice.
-                rowKey={(rule) => rules.indexOf(rule)}
-                empty="No rules. Every tool uses its default below."
-                columns={[
-                  { header: "Tool", className: "mono", render: (rule) => rule.tool },
-                  { header: "Command", className: "mono wrap", render: (rule) => rule.command ?? "" },
-                  { header: "Path", className: "mono wrap cell-path", render: (rule) => rule.path ?? "" },
-                  { header: "Host", className: "mono wrap", render: (rule) => rule.host ?? "" },
-                  { header: "Decision", render: (rule) => <StatusBadge status={rule.decision} /> },
-                  { header: "Reason", className: "wrap cell-reason", render: (rule) => rule.reason ?? "" },
-                ]}
-              />
-            </Panel>
-            <div className="grid cols-even">
-              <Panel title="Defaults per tool" flush>
+            {rules.length ? (
+              <Panel
+                title="Rules in the policy"
+                flush
+                help={`The first match wins. ${
+                  view.custom
+                    ? `They come from ${view.path}, together with the built-in ones.`
+                    : `They are built in. To add your own to the policy, write ${view.path}.`
+                }`}
+              >
                 <DataTable
-                  rows={defaultRows}
-                  rowKey={(row) => row.tool}
-                  empty="No defaults."
+                  wide
+                  rows={rules}
+                  // Their order is what they mean, and the file may hold the same rule twice.
+                  rowKey={(rule) => rules.indexOf(rule)}
                   columns={[
-                    { header: "Tool", className: "mono", render: (row) => row.tool },
-                    { header: "Decision", render: (row) => <StatusBadge status={row.decision} /> },
+                    { header: "Tool", className: "mono", render: (rule) => rule.tool },
+                    { header: "Command", className: "mono wrap", render: (rule) => rule.command ?? "" },
+                    { header: "Path", className: "mono wrap cell-path", render: (rule) => rule.path ?? "" },
+                    { header: "Host", className: "mono wrap", render: (rule) => rule.host ?? "" },
+                    { header: "Decision", className: "nowrap", render: (rule) => DECISIONS[rule.decision] },
+                    { header: "Reason", className: "wrap cell-reason", render: (rule) => rule.reason ?? "" },
                   ]}
                 />
               </Panel>
-              <Panel title="Ask first after reading untrusted content">
-                {escalateWhenTainted.length ? (
-                  <p className="chips">
-                    {escalateWhenTainted.map((tool) => (
-                      <Badge key={tool} tone="warn">
-                        {tool}
-                      </Badge>
-                    ))}
-                  </p>
-                ) : (
-                  <EmptyState>No tools ask because of what a conversation has read.</EmptyState>
-                )}
-                <p className="hint-block">
-                  Once a conversation has read a webhook, email or web page, these tools ask for approval even when a
-                  rule allows them.
-                </p>
+            ) : null}
+            <Panel title="When no rule matches" flush>
+              <DataTable
+                rows={defaultRows}
+                rowKey={(row) => row.tool}
+                columns={[
+                  { header: "Tool", className: "mono", render: (row) => row.tool },
+                  { header: "Decision", render: (row) => DECISIONS[row.decision] },
+                ]}
+              />
+            </Panel>
+            {escalateWhenTainted.length ? (
+              <Panel
+                title="Asks first after reading untrusted content"
+                help="Once a conversation has read a webhook, an email or a web page, these tools ask even when a rule allows them."
+              >
+                <p className="mono wrap">{escalateWhenTainted.join(", ")}</p>
               </Panel>
-            </div>
+            ) : null}
           </div>
         );
       }}

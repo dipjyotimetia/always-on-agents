@@ -2,14 +2,17 @@ import { Suspense, useDeferredValue, useEffect } from "react";
 import { ConfirmProvider } from "./components/ConfirmDialog.js";
 import { ErrorBoundary } from "./components/ErrorState.js";
 import { Gate } from "./components/Gate.js";
-import { Skeleton } from "./components/primitives.js";
+import { ScreenSkeleton } from "./components/primitives.js";
 import { Shell } from "./components/Shell.js";
 import { ToastProvider } from "./components/Toasts.js";
 import { AuthProvider, useAuth } from "./lib/auth.js";
 import { LiveProvider } from "./lib/live.js";
-import { VIEW_IDS } from "./lib/route.js";
+import { VIEW_IDS, type ViewId } from "./lib/route.js";
 import { useRoute } from "./lib/use-route.js";
 import { preloadViews, VIEW_COMPONENTS } from "./view-registry.js";
+
+/** The screens with a list beside its detail. */
+const SPLIT_VIEWS: ReadonlySet<ViewId> = new Set(["sessions", "goals", "memory", "mcp", "webhooks", "checkpoints"]);
 
 function Signed() {
   const { expire } = useAuth();
@@ -27,7 +30,7 @@ function Signed() {
     <LiveProvider onUnauthorized={expire}>
       <Shell route={route} navigate={navigate} loading={shown !== route}>
         <ErrorBoundary resetKey={shown.view}>
-          <Suspense fallback={<Skeleton lines={6} block />}>
+          <Suspense fallback={<ScreenSkeleton split={SPLIT_VIEWS.has(shown.view)} />}>
             <View route={shown} navigate={navigate} />
           </Suspense>
         </ErrorBoundary>
@@ -40,13 +43,8 @@ function Root() {
   const { state } = useAuth();
   if (state.phase === "ready") return <Signed />;
   if (state.phase === "gate") return <Gate />;
-  return (
-    <main className="gate">
-      <div className="gate-card">
-        <Skeleton lines={3} />
-      </div>
-    </main>
-  );
+  // Checking who this is takes a moment, and either answer looks different: a placeholder would only flash.
+  return <main className="gate" aria-busy="true" />;
 }
 
 export function App() {

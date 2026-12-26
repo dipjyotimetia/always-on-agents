@@ -164,7 +164,7 @@ function toolKey(event: LiveEvent): string {
   return `${event.runId}:${str(event.data, "id") ?? ""}`;
 }
 
-export function isErrorEvent(event: LiveEvent): boolean {
+function isErrorEvent(event: LiveEvent): boolean {
   if (event.type === "tool.end") return bool(event.data, "ok") === false;
   if (event.type === "run.end") {
     const outcome = str(event.data, "outcome");

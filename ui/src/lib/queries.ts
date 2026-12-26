@@ -80,6 +80,12 @@ export const useSessions = (q = "") =>
     select: allSessions,
   });
 
+/** What a conversation is called where only its key is at hand: its title when it is a recent one, or the key. */
+export function useSessionName(): (key: string) => string {
+  const recent = useSessions().data?.sessions;
+  return (key) => recent?.find((row) => row.sessionKey === key)?.title ?? key;
+}
+
 export const useSessionDetail = (key: string | null) =>
   useQuery({
     queryKey: keys.session(key ?? ""),
@@ -131,11 +137,11 @@ export const useMemoryFiles = () =>
   });
 
 /** `leaving`: it is being deleted, and asking for it again would only bring an error. */
-export const useMemoryFile = (path: string | null, leaving = false) =>
+export const useMemoryFile = (path: string, leaving = false) =>
   useQuery({
-    queryKey: keys.memoryFile(path ?? ""),
-    queryFn: ({ signal }) => call(api.memoryFile, { query: { path: path ?? "" } }, signal),
-    enabled: path !== null && !leaving,
+    queryKey: keys.memoryFile(path),
+    queryFn: ({ signal }) => call(api.memoryFile, { query: { path } }, signal),
+    enabled: !leaving,
     retry: false,
   });
 
@@ -143,6 +149,7 @@ export const useUsage = (days: number) =>
   useQuery({
     queryKey: keys.usage(days),
     queryFn: ({ signal }) => call(api.usage, { query: { days } }, signal),
+    placeholderData: keepPreviousData,
   });
 
 export const useWallet = () =>
@@ -177,6 +184,7 @@ export const useToolCalls = (show: ToolCallShow) =>
     queryKey: [...keys.toolCalls, show],
     queryFn: ({ signal, pageParam }) =>
       call(api.toolCalls, { query: pageParam ? { show, cursor: pageParam } : { show } }, signal),
+    placeholderData: keepPreviousData,
     initialPageParam: "",
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     select: allCalls,

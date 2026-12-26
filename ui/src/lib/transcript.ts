@@ -5,8 +5,8 @@ import { isRecord, records, str } from "./guards.js";
 /** Turns a stored transcript into the bubbles the Conversations view shows. Pure. */
 
 export type TranscriptItem =
-  | { kind: "user"; key: string; text: string; who: "you" | "event" | "you · queued" }
-  | { kind: "assistant"; key: string; text: string; who: "agent" | "agent · notified" }
+  | { kind: "user"; key: string; text: string; who: "you" | "event" }
+  | { kind: "assistant"; key: string; text: string }
   | { kind: "tool"; key: string; name: string; arguments: unknown; result: string | undefined }
   | { kind: "compacted"; key: string; title: string; text: string };
 
@@ -96,7 +96,7 @@ export function buildTranscript(entries: readonly TranscriptEntry[]): Transcript
       return;
     }
     if (role !== "assistant") return;
-    if (entry.content.trim()) out.push({ kind: "assistant", key: `a${index}`, text: entry.content, who: "agent" });
+    if (entry.content.trim()) out.push({ kind: "assistant", key: `a${index}`, text: entry.content });
     records(entry["toolCalls"]).forEach((call, callIndex) => {
       const name = str(call, "name") ?? "tool";
       const id = str(call, "id") ?? `${index}.${callIndex}`;
@@ -104,7 +104,7 @@ export function buildTranscript(entries: readonly TranscriptEntry[]): Transcript
       // What the agent sent the operator is its reply; show it as one.
       const notified = name === "notify_user" && isRecord(args) ? str(args, "text") : undefined;
       if (notified !== undefined) {
-        out.push({ kind: "assistant", key: `n${id}`, text: notified, who: "agent · notified" });
+        out.push({ kind: "assistant", key: `n${id}`, text: notified });
         return;
       }
       out.push({ kind: "tool", key: `t${id}`, name, arguments: args, result: results.get(id) });
@@ -124,7 +124,8 @@ export function sameItem(a: TranscriptItem, b: TranscriptItem): boolean {
   if (a.kind === "tool")
     return b.kind === "tool" && a.name === b.name && a.arguments === b.arguments && a.result === b.result;
   if (a.kind === "compacted") return b.kind === "compacted" && a.title === b.title && a.text === b.text;
-  return a.kind === b.kind && a.who === b.who && a.text === b.text;
+  if (a.kind === "user") return b.kind === "user" && a.who === b.who && a.text === b.text;
+  return b.kind === "assistant" && a.text === b.text;
 }
 
 /** How many user turns hold this text. A queued message is in once the count passes what it was when sent. */

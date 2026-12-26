@@ -43,7 +43,7 @@ The agent can follow accounts on X, or your home timeline, and tell you about ne
    }
    ```
 
-5. Open **Plugins** in the control UI and press **Check now**. The first check only marks where to start, so you hear about posts from then on.
+5. Open **Plugins** in the control UI and press **Check for news**. The first check only marks where to start, so you hear about posts from then on.
 
 ## Settings
 

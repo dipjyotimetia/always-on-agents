@@ -12,14 +12,13 @@ import {
   type McpFeatures,
   type PublicMcpServer,
 } from "../../../src/http/ui/types.js";
-import { Ago } from "../components/Ago.js";
 import { useConfirm } from "../components/ConfirmDialog.js";
 import { QueryView } from "../components/ErrorState.js";
 import { FormProblem } from "../components/FormProblem.js";
 import { Check, Field, Select, Unsaved } from "../components/form.js";
 import { IconBack, IconPlus } from "../components/icons.js";
 import { McpQuestion } from "../components/McpQuestion.js";
-import { Badge, Button, Count, Disclosure, EmptyState, KeyValue, Panel, Skeleton } from "../components/primitives.js";
+import { Button, Disclosure, EmptyState, KeyValue, Panel, ScreenSkeleton, State } from "../components/primitives.js";
 import { call } from "../lib/api.js";
 import { forgetForm } from "../lib/drafts.js";
 import { plural, type Tone } from "../lib/format.js";
@@ -49,7 +48,7 @@ function serverState(server: PublicMcpServer): { tone: Tone; text: string } {
   if (!server.enabled) return { tone: "neutral", text: "off" };
   if (signsIn(server.authType) && !server.hasToken) return { tone: "warn", text: "sign in needed" };
   if (server.lastError) return { tone: "bad", text: "problem" };
-  if (server.discovered) return { tone: "ok", text: "connected" };
+  if (server.discovered) return { tone: "neutral", text: "connected" };
   return { tone: "neutral", text: "not tested" };
 }
 
@@ -64,48 +63,28 @@ function ServerList({
 }) {
   return (
     <section className="panel split-list" aria-label="MCP servers">
-      <header className="panel-head">
-        <h2>Servers</h2>
-        <Button size="small" icon={<IconPlus />} onClick={onNew}>
-          Add
-        </Button>
-      </header>
-      {servers.length === 0 ? (
-        <EmptyState
-          action={
-            <Button variant="primary" onClick={onNew}>
-              Add a server
-            </Button>
-          }
-        >
-          No MCP servers yet. Add one to give the agent tools from another service, such as an issue tracker or a
-          calendar.
-        </EmptyState>
-      ) : (
-        <ul className="list">
-          {servers.map((server) => {
-            const state = serverState(server);
-            return (
-              <li key={server.id}>
-                <a
-                  className="list-item"
-                  href={formatRoute({ view: "mcp", param: server.id })}
-                  aria-current={server.id === selected ? "true" : undefined}
-                >
-                  <span className="list-title">{server.name}</span>
-                  <span className="list-summary wrap">{server.url}</span>
-                  <span className="list-meta">
-                    <Badge tone={state.tone}>{state.text}</Badge>
-                    {server.discovered?.toolCount === undefined ? null : (
-                      <span>{plural(server.discovered.toolCount, "tool")}</span>
-                    )}
-                  </span>
-                </a>
-              </li>
-            );
-          })}
-        </ul>
-      )}
+      <Button variant="ghost" className="list-new" icon={<IconPlus />} onClick={onNew}>
+        Add server
+      </Button>
+      <ul className="list">
+        {servers.map((server) => {
+          const state = serverState(server);
+          return (
+            <li key={server.id}>
+              <a
+                className="list-item"
+                href={formatRoute({ view: "mcp", param: server.id })}
+                aria-current={server.id === selected ? "true" : undefined}
+              >
+                <span className="list-title">{server.name}</span>
+                <span className="list-meta">
+                  <State tone={state.tone}>{state.text}</State>
+                </span>
+              </a>
+            </li>
+          );
+        })}
+      </ul>
     </section>
   );
 }
@@ -117,11 +96,11 @@ const FEATURES: readonly { key: keyof McpFeatures; label: string }[] = [
   { key: "skills", label: "Skills" },
 ];
 
-const CAPABILITIES: readonly { key: keyof McpCapabilityConfig; label: string; hint: string }[] = [
-  { key: "elicitationForm", label: "May ask me questions", hint: "You answer them on this page." },
-  { key: "elicitationUrl", label: "May ask me to open a link", hint: "For example to confirm a payment." },
-  { key: "sampling", label: "May ask for written text", hint: "You write the reply yourself." },
-  { key: "roots", label: "May see the folder list below", hint: "Names only; it gets no access to them." },
+const CAPABILITIES: readonly { key: keyof McpCapabilityConfig; label: string; help: string }[] = [
+  { key: "elicitationForm", label: "Questions", help: "You answer them on this page." },
+  { key: "elicitationUrl", label: "To open a link", help: "For example to confirm a payment." },
+  { key: "sampling", label: "To write text for it", help: "You write the reply yourself." },
+  { key: "roots", label: "The folder list below", help: "Names only: it gets no access to them." },
 ];
 
 type SetField = <K extends keyof McpDraft>(key: K, value: McpDraft[K]) => void;
@@ -132,7 +111,7 @@ const kept = (stored: boolean | undefined) => (stored ? "Saved. Leave empty to k
 function CompanyFields({ server, draft, set }: { server: PublicMcpServer | null; draft: McpDraft; set: SetField }) {
   return (
     <>
-      <Field label="Company sign-in address" hint="The issuer of your identity provider.">
+      <Field label="Company sign-in address" help="The issuer of your identity provider.">
         <input
           type="url"
           required
@@ -151,11 +130,9 @@ function CompanyFields({ server, draft, set }: { server: PublicMcpServer | null;
             onChange={(event) => set("idpClientId", event.target.value)}
           />
         </Field>
-        <Field
-          label="Client secret there"
-          hint={kept(server?.secrets.idpClientSecret) ?? "Only if the provider gave you one."}
-        >
+        <Field label="Client secret there" help="Only if the provider gave you one.">
           <input
+            placeholder={kept(server?.secrets.idpClientSecret)}
             type="password"
             autoComplete="off"
             value={draft.idpClientSecret}
@@ -163,7 +140,6 @@ function CompanyFields({ server, draft, set }: { server: PublicMcpServer | null;
           />
         </Field>
       </div>
-      <p className="hint">The fields below are for the MCP server's own sign-in service.</p>
     </>
   );
 }
@@ -174,8 +150,9 @@ function SignInFields({ server, draft, set }: { server: PublicMcpServer | null; 
   return (
     <>
       {authType === "bearer" ? (
-        <Field label="Token" hint={kept(server?.secrets.bearer)}>
+        <Field label="Token">
           <input
+            placeholder={kept(server?.secrets.bearer)}
             type="password"
             autoComplete="off"
             required={!server?.secrets.bearer}
@@ -186,8 +163,9 @@ function SignInFields({ server, draft, set }: { server: PublicMcpServer | null; 
       ) : null}
       {authType === "header" ? (
         <div className="form-row">
-          <Field label="Header" hint="For example X-API-Key.">
+          <Field label="Header">
             <input
+              placeholder="X-API-Key"
               required
               maxLength={100}
               autoComplete="off"
@@ -196,8 +174,9 @@ function SignInFields({ server, draft, set }: { server: PublicMcpServer | null; 
               onChange={(event) => set("headerName", event.target.value)}
             />
           </Field>
-          <Field label="Value" hint={kept(server?.secrets.bearer)}>
+          <Field label="Value">
             <input
+              placeholder={kept(server?.secrets.bearer)}
               type="password"
               autoComplete="off"
               required={!server?.secrets.bearer}
@@ -212,10 +191,10 @@ function SignInFields({ server, draft, set }: { server: PublicMcpServer | null; 
         <>
           <div className="form-row">
             <Field
-              label="Client ID"
-              hint={
+              label={authType === "oauth" ? "Client ID (optional)" : "Client ID"}
+              help={
                 authType === "oauth"
-                  ? "Optional. Leave empty to register automatically, or enter the https address of a client metadata document."
+                  ? "Leave empty to register automatically, or enter the https address of a client metadata document."
                   : undefined
               }
             >
@@ -229,13 +208,11 @@ function SignInFields({ server, draft, set }: { server: PublicMcpServer | null; 
             </Field>
             {usesClientSecret(authType) ? (
               <Field
-                label="Client secret"
-                hint={
-                  kept(server?.secrets.clientSecret) ??
-                  (authType === "oauth" ? "Only if the provider gave you one." : undefined)
-                }
+                label={authType === "oauth" ? "Client secret (optional)" : "Client secret"}
+                help={authType === "oauth" ? "Only if the provider gave you one." : undefined}
               >
                 <input
+                  placeholder={kept(server?.secrets.clientSecret)}
                   type="password"
                   autoComplete="off"
                   required={authType !== "oauth" && !server?.secrets.clientSecret}
@@ -250,8 +227,9 @@ function SignInFields({ server, draft, set }: { server: PublicMcpServer | null; 
             )}
           </div>
           {authType === "private_key_jwt" ? (
-            <Field label="Private key (PEM)" hint={kept(server?.secrets.privateKey)}>
+            <Field label="Private key (PEM)">
               <textarea
+                placeholder={kept(server?.secrets.privateKey)}
                 rows={4}
                 className="mono"
                 spellCheck={false}
@@ -263,11 +241,11 @@ function SignInFields({ server, draft, set }: { server: PublicMcpServer | null; 
           ) : null}
           <div className="form-row">
             <Field
-              label="Issuer"
-              hint={
+              label={needsIssuer(authType) ? "Issuer" : "Issuer (optional)"}
+              help={
                 needsIssuer(authType)
-                  ? "The address of the sign-in service."
-                  : "Optional. Found from the server when empty."
+                  ? "The address of the sign-in service of the MCP server."
+                  : "The address of the sign-in service. Found from the server when empty."
               }
             >
               <input
@@ -278,7 +256,7 @@ function SignInFields({ server, draft, set }: { server: PublicMcpServer | null; 
                 onChange={(event) => set("issuer", event.target.value)}
               />
             </Field>
-            <Field label="Scopes" hint="Optional, separated by spaces.">
+            <Field label="Scopes (optional)" help="Separated by spaces.">
               <input spellCheck={false} value={draft.scopes} onChange={(event) => set("scopes", event.target.value)} />
             </Field>
           </div>
@@ -303,12 +281,12 @@ function MoreOptions({ draft, set }: { draft: McpDraft; set: SetField }) {
         ))}
       </fieldset>
       <fieldset className="checks">
-        <legend>What the server may ask of you</legend>
-        {CAPABILITIES.map(({ key, label, hint }) => (
+        <legend>What the server may ask for</legend>
+        {CAPABILITIES.map(({ key, label, help }) => (
           <Check
             key={key}
             label={label}
-            hint={hint}
+            help={help}
             checked={draft.capabilities[key]}
             onChange={(value) =>
               set("capabilities", {
@@ -320,7 +298,7 @@ function MoreOptions({ draft, set }: { draft: McpDraft; set: SetField }) {
           />
         ))}
       </fieldset>
-      <Field label="Folders" hint="One per line: a file:// address, then an optional name.">
+      <Field label="Folders" help="One per line: a file:// address, then an optional name.">
         <textarea
           rows={2}
           className="mono"
@@ -373,7 +351,7 @@ function ServerForm({ server, onSaved }: { server: PublicMcpServer | null; onSav
       }}
     >
       <div className="form-row">
-        <Field label="Name" hint="Letters, digits and hyphens. Tools appear as mcp_name__tool.">
+        <Field label="Name" help="Tools appear as mcp_name__tool.">
           <input
             required
             maxLength={32}
@@ -429,7 +407,12 @@ function ServerForm({ server, onSaved }: { server: PublicMcpServer | null; onSav
       <MoreOptions draft={draft} set={set} />
       <FormProblem action={save} />
       <div className="actions">
-        <Button type="submit" variant="primary" disabled={save.isPending}>
+        <Button
+          type="submit"
+          // Until it is signed in to, that is the one thing to do.
+          variant={server && signsIn(server.authType) && !server.hasToken ? "default" : "primary"}
+          disabled={save.isPending || (server !== null && !form.changed)}
+        >
           {server ? "Save changes" : "Add server"}
         </Button>
         <Unsaved form={form} save={save} />
@@ -448,18 +431,14 @@ function OauthSignIn({ server }: { server: PublicMcpServer }) {
   const url = webUrl(start.data?.url);
   return (
     <div className="signin">
-      <p>
-        {server.hasToken
-          ? "Signed in. Sign in again to change the account or its permissions."
-          : "The agent cannot use this server until you sign in."}
-      </p>
+      {server.hasToken ? null : <p>The agent cannot use this server until you sign in.</p>}
       <div className="actions">
         <Button
-          variant={server.hasToken ? "default" : "primary"}
+          variant={server.hasToken || url ? "default" : "primary"}
           disabled={start.isPending}
           onClick={() => start.mutate(undefined)}
         >
-          {server.hasToken ? "Sign in again" : "Start sign-in"}
+          {server.hasToken ? "Sign in again" : "Sign in"}
         </Button>
         {url ? (
           <a className="btn btn-primary" href={url} target="_blank" rel="noreferrer">
@@ -468,7 +447,7 @@ function OauthSignIn({ server }: { server: PublicMcpServer }) {
         ) : null}
       </div>
       {start.data ? (
-        <p className="hint wrap">
+        <p className="wrap">
           If the provider asks for a redirect address, give it <span className="mono">{start.data.redirectUri}</span>
         </p>
       ) : null}
@@ -499,20 +478,13 @@ function ServerDetail({ server, onBack, onDeleted }: { server: PublicMcpServer; 
         <Button variant="ghost" size="small" className="back" icon={<IconBack />} onClick={onBack}>
           Back
         </Button>
-        <div className="chat-title">
-          <h2 className="wrap">{server.name}</h2>
-          <p className="list-meta">
-            <Badge tone={state.tone}>{state.text}</Badge>
-            {server.lastCheckedAt ? (
-              <span>
-                checked <Ago at={server.lastCheckedAt} />
-              </span>
-            ) : null}
-          </p>
-        </div>
+        <h2 className="wrap">{server.name}</h2>
+        <p className="meta">
+          <State tone={state.tone}>{state.text}</State>
+        </p>
         <div className="panel-actions">
           <Button size="small" disabled={test.isPending} onClick={() => test.mutate(undefined)}>
-            {test.isPending ? "Testing…" : "Test connection"}
+            Test connection
           </Button>
           <Button
             size="small"
@@ -528,7 +500,7 @@ function ServerDetail({ server, onBack, onDeleted }: { server: PublicMcpServer; 
               if (ok) remove.mutate(undefined);
             }}
           >
-            Remove
+            Remove server
           </Button>
         </div>
       </header>
@@ -539,29 +511,30 @@ function ServerDetail({ server, onBack, onDeleted }: { server: PublicMcpServer; 
           </p>
         ) : null}
         {signsIn(server.authType) ? <OauthSignIn server={server} /> : null}
-        {info ? (
-          <KeyValue
-            items={[
-              {
-                term: "Server",
-                value: [info.server?.name, info.server?.version].filter(Boolean).join(" ") || "not named",
-              },
-              { term: "Tools", value: info.toolCount ?? "unknown" },
-              { term: "Offers", value: info.capabilities.join(", ") || "nothing listed" },
-              { term: "Protocol", value: info.protocolVersion, mono: true },
-              ...(info.instructions ? [{ term: "It says", value: info.instructions }] : []),
-            ]}
-          />
-        ) : null}
         <ServerForm server={server} onSaved={() => {}} />
+        {info ? (
+          <Disclosure summary="What the server says about itself">
+            <KeyValue
+              items={[
+                {
+                  term: "Name",
+                  value: [info.server?.name, info.server?.version].filter(Boolean).join(" ") || "not given",
+                },
+                ...(info.toolCount === undefined ? [] : [{ term: "Tools", value: info.toolCount }]),
+                ...(info.instructions ? [{ term: "Instructions", value: info.instructions }] : []),
+                { term: "Protocol", value: info.protocolVersion, mono: true },
+              ]}
+            />
+          </Disclosure>
+        ) : null}
       </div>
     </section>
   );
 }
 
 const LOCAL_STATES: Record<LocalMcpServer["state"], { tone: Tone; text: string }> = {
-  running: { tone: "ok", text: "running" },
-  starting: { tone: "info", text: "starting" },
+  running: { tone: "neutral", text: "running" },
+  starting: { tone: "neutral", text: "starting" },
   failed: { tone: "bad", text: "not running" },
   idle: { tone: "neutral", text: "not started" },
 };
@@ -578,43 +551,49 @@ function LocalServers({ local, ownStart }: { local: LocalMcpServers; ownStart: b
     invalidates: [],
   });
   return (
-    <Panel id="local-mcp" title="On this machine" actions={<Badge>set in mcp.json</Badge>}>
+    <Panel
+      id="local-mcp"
+      title="On this machine"
+      help={`These come from ${local.configPath}. To change one, edit that file and restart the agent.${
+        ownStart
+          ? ""
+          : " The Claude Agent SDK starts them for each run, so whether they run is not known here: nightporter doctor tries each of them."
+      }`}
+    >
       <ul className="problems">
         {local.servers.map((server) => {
           const state = LOCAL_STATES[server.state];
-          const trying = start.isPending && start.variables === server.name;
           const word = server.state === "failed" ? "Try again" : "Start";
           return (
             <li key={server.name}>
               <div>
                 <p className="list-title">{server.name}</p>
-                <p className="list-meta">
-                  <Badge tone={state.tone}>{state.text}</Badge>
-                  {server.toolCount === null ? null : <span>{plural(server.toolCount, "tool")}</span>}
-                  <span className="mono wrap">{server.command}</span>
-                </p>
-                {server.problem ? <p className="wrap">{server.problem}</p> : null}
+                {ownStart ? (
+                  <p className="meta">
+                    <State tone={state.tone}>{state.text}</State>
+                  </p>
+                ) : null}
+                {server.problem ? (
+                  <>
+                    <p className="wrap">{server.problem}</p>
+                    <p className="meta mono wrap">{server.command}</p>
+                  </>
+                ) : null}
               </div>
               {ownStart && (server.state === "failed" || server.state === "idle") ? (
                 <Button
                   size="small"
                   disabled={start.isPending}
-                  aria-label={trying ? undefined : `${word}: ${server.name}`}
+                  aria-label={`${word}: ${server.name}`}
                   onClick={() => start.mutate(server.name)}
                 >
-                  {trying ? "Starting…" : word}
+                  {word}
                 </Button>
               ) : null}
             </li>
           );
         })}
       </ul>
-      <p className="hint wrap">
-        {ownStart
-          ? "The agent tries one that does not run again for every run. "
-          : "The Claude Agent SDK starts these itself for each run, so their state is not known here; nightporter doctor tries each of them. "}
-        To change one, edit <span className="mono">{local.configPath}</span> and restart the agent.
-      </p>
     </Panel>
   );
 }
@@ -624,16 +603,18 @@ export function McpServers({ route, navigate }: ViewProps) {
   useListScroll(route.param !== null);
   const go = (param: string | null) => navigate({ view: "mcp", param });
   return (
-    <QueryView query={dashboard} skeleton={<Skeleton lines={8} block />}>
+    <QueryView query={dashboard} skeleton={<ScreenSkeleton split />}>
       {({ mcp, engine }) => {
         const adding = route.param === NEW;
+        // With none yet, the form to add one is all there is to show.
+        const none = mcp.servers.length === 0;
         const shown = adding
           ? undefined
           : (mcp.servers.find((server) => server.id === route.param) ?? (route.param ? undefined : mcp.servers[0]));
         return (
           <div className="grid">
             {mcp.elicitations.length && !adding ? (
-              <Panel title="Questions for you" actions={<Count>{mcp.elicitations.length}</Count>} plain>
+              <Panel label="Questions for you" plain>
                 <div className="cards cards-wide">
                   {mcp.elicitations.map((item) => (
                     <McpQuestion key={item.id} item={item} />
@@ -641,22 +622,25 @@ export function McpServers({ route, navigate }: ViewProps) {
                 </div>
               </Panel>
             ) : null}
-            {mcp.local.servers.length && !adding ? (
-              <LocalServers local={mcp.local} ownStart={engine === "native"} />
-            ) : null}
-            <div className="split" data-detail={route.param ? "true" : "false"}>
-              <ServerList servers={mcp.servers} selected={shown?.id ?? null} onNew={() => go(NEW)} />
+            <div className={none ? undefined : "split"} data-detail={route.param ? "true" : "false"}>
+              {none ? null : <ServerList servers={mcp.servers} selected={shown?.id ?? null} onNew={() => go(NEW)} />}
               {shown ? (
                 <ServerDetail key={shown.id} server={shown} onBack={() => go(null)} onDeleted={() => go(null)} />
               ) : (
                 <section className="panel split-detail" aria-label="New MCP server">
                   <header className="panel-head">
-                    <Button variant="ghost" size="small" className="back" icon={<IconBack />} onClick={() => go(null)}>
-                      Back
-                    </Button>
-                    <div className="chat-title">
-                      <h2>{route.param && !adding ? "Server not found" : "Add a server"}</h2>
-                    </div>
+                    {none ? null : (
+                      <Button
+                        variant="ghost"
+                        size="small"
+                        className="back"
+                        icon={<IconBack />}
+                        onClick={() => go(null)}
+                      >
+                        Back
+                      </Button>
+                    )}
+                    <h2>{route.param && !adding ? "Server not found" : "Add a server"}</h2>
                   </header>
                   <div className="panel-body">
                     {route.param && !adding ? (
@@ -668,6 +652,9 @@ export function McpServers({ route, navigate }: ViewProps) {
                 </section>
               )}
             </div>
+            {mcp.local.servers.length && !adding ? (
+              <LocalServers local={mcp.local} ownStart={engine === "native"} />
+            ) : null}
           </div>
         );
       }}

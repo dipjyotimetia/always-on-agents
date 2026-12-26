@@ -4,7 +4,7 @@ export type ConfirmOptions = {
   title: string;
   body?: string;
   confirm: string;
-  tone?: "primary" | "danger" | "warn";
+  tone?: "primary" | "danger";
 };
 
 type ConfirmFn = (options: ConfirmOptions) => Promise<boolean>;

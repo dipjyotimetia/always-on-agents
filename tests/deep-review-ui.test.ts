@@ -158,7 +158,6 @@ it("has no see-through glass where glass is off", () => {
   ]) {
     const block = css.slice(css.indexOf(query)).split("\n}\n")[0];
     expect(block).toContain("--glass: var(--solid);");
-    expect(block).toContain("--veil: var(--bg);");
   }
 });
 

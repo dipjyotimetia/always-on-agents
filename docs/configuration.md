@@ -220,7 +220,7 @@ nightporter openrouter logout
 nightporter config set ENGINE=claude-agent-sdk CLAUDE_CODE_OAUTH_TOKEN
 ```
 
-Or paste it on the Models screen, under Anthropic, and choose **Use**.
+Or paste it on the Models screen, under Anthropic, and choose **Use this provider**.
 
 - Use only your own token, on your own agent. Anthropic [does not allow](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use) an app to offer Claude sign-in or to run other people's requests on a plan, and says that developers building products should use an API key. It also [says](https://support.claude.com/en/articles/15036540) that Agent SDK use counts against your plan's limits for now, a rule it has changed before. An API key avoids the question.
 - The [differences between the engines](architecture.md#engines) apply. For example, only the native engine offers secret tools, plugin tools and remote MCP servers.
@@ -420,7 +420,7 @@ Read by `nightporter backup`, `backup verify`, `restore` and on start. See [Back
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `UPDATE_CHECK` | `true` | The running agent asks GitHub every six hours whether there is a newer release, shows it in the control UI and sends you one message a day after it came out. It installs nothing. GitHub sees your address and nothing about you. `false` stops it; *Check now* on the System screen still works. |
+| `UPDATE_CHECK` | `true` | The running agent asks GitHub every six hours whether there is a newer release, shows it in the control UI and sends you one message a day after it came out. It installs nothing. GitHub sees your address and nothing about you. `false` stops it; *Check for updates* on the System screen still works. |
 | `BACKUP_KEEP` | `7` | The running agent makes one verified backup a day in `DATA_DIR/backups` and keeps this many. `0` turns the daily backup off. |
 | `BACKUP_COPY_DIR` | unset | A second place for each daily backup, such as another disk. The folder must exist (an unmounted disk is reported, not filled in) and lie outside `DATA_DIR` and the workspace. Copies go to `nightporter-<instance>/` inside it, and the agent cannot read them. |
 | `BACKUP_PASSPHRASE_FILE` | unset | File holding the passphrase that encrypts (and opens) backup archives. `--passphrase-file` overrides it. |

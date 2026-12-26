@@ -4,11 +4,10 @@ import type { Config } from "../../core/config.js";
 import type { Db } from "../../core/db.js";
 import { brokenLinks } from "../../gateway/links.js";
 import { appVersion } from "../../core/version.js";
-import { getBacklogMetrics, getUsageTotals } from "../../ops/metrics.js";
-import { listApprovals } from "./api.js";
+import { getBacklogMetrics } from "../../ops/metrics.js";
+import { listApprovals, withTitles } from "./api.js";
 import { listMcpServers } from "../../mcp/store.js";
 import { listPendingElicitations } from "../../mcp/elicitations.js";
-import { listGoals } from "../../memory/goals.js";
 import { listSkills } from "../../memory/skills.js";
 import { loadPolicy } from "../../policy/policy.js";
 import { errorMessage } from "../../util/errors.js";
@@ -17,7 +16,6 @@ import type { DashboardSnapshot, LocalMcpServer, PluginProblem, SnapshotRunRow, 
 
 const RECENT_RUNS = 12;
 const SHOWN_APPROVALS = 20;
-const USAGE_DAYS = 14;
 
 export function getDashboardSnapshot(
   db: Db,
@@ -40,25 +38,19 @@ export function getDashboardSnapshot(
     engine: config.engine,
     ...brainLabel(config),
     metrics: getBacklogMetrics(db, config),
-    runs: db
-      .query<SnapshotRunRow, [number]>(
-        `SELECT id, session_key AS sessionKey, outcome, tokens_in AS tokensIn, tokens_out AS tokensOut, created_at AS createdAt
-       FROM run_log ORDER BY id DESC LIMIT ?`,
-      )
-      .all(RECENT_RUNS),
+    runs: withTitles(
+      db,
+      db
+        .query<Omit<SnapshotRunRow, "title">, [number]>(
+          "SELECT id, session_key AS sessionKey, outcome, created_at AS createdAt FROM run_log ORDER BY id DESC LIMIT ?",
+        )
+        .all(RECENT_RUNS),
+    ),
     approvals: listApprovals(db, config, SHOWN_APPROVALS, true),
-    usage: { days: USAGE_DAYS, totals: getUsageTotals(db, USAGE_DAYS) },
     mcp: {
       servers: listMcpServers(db),
       elicitations: listPendingElicitations(db),
       local: { configPath: config.mcpConfigPath, servers: localMcp },
-    },
-    goals: goalCounts(config.memoryDir),
-    offers: {
-      open:
-        db
-          .query<{ c: number }, []>("SELECT COUNT(*) AS c FROM offers WHERE inbox_id = 'default' AND status = 'sent'")
-          .get()?.c ?? 0,
     },
     pendingSkills: pendingSkills(config.skillsPendingDir),
     plugins,
@@ -83,15 +75,5 @@ function pendingSkills(dir: string): number {
     return listSkills(dir).length;
   } catch {
     return 0;
-  }
-}
-
-/** Goal counts for the dashboard; a goals directory that cannot be listed counts as none. */
-function goalCounts(memoryDir: string): { active: number; total: number } {
-  try {
-    const goals = listGoals(memoryDir);
-    return { active: goals.filter((goal) => goal.status === "active").length, total: goals.length };
-  } catch {
-    return { active: 0, total: 0 };
   }
 }

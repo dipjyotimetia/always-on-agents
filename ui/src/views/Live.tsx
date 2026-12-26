@@ -1,37 +1,37 @@
 import { useDeferredValue, useMemo, useState } from "react";
 import type { LiveEvent } from "../../../src/http/ui/types.js";
 import { Feed } from "../components/FeedItem.js";
-import { Button, Panel, Tabs } from "../components/primitives.js";
+import { Button, EmptyState, Panel, ScreenSkeleton, Tabs } from "../components/primitives.js";
 import { TaskList } from "../components/TaskList.js";
 import { RunList } from "../components/RunCard.js";
 import { IconPause, IconPlay } from "../components/icons.js";
 import { selectActive, selectFeed, useClearFeed, useLiveState } from "../lib/live.js";
+import { useSessionName, useTasks } from "../lib/queries.js";
 import { useStreamStatus } from "../lib/stream-status.js";
 import { feedSessions, visibleFeed, type FeedFilter } from "../lib/live-reducer.js";
+import type { ViewProps } from "../lib/route.js";
+import { useChoice, useFilter } from "../lib/use-route.js";
 
-const FILTERS: readonly { value: FeedFilter; label: string }[] = [
-  { value: "all", label: "All" },
-  { value: "tools", label: "Tools" },
-  { value: "text", label: "Text" },
-  { value: "errors", label: "Errors" },
-];
+const FILTERS = ["all", "tools", "text", "errors"] as const satisfies readonly FeedFilter[];
+const FILTER_LABELS: Record<FeedFilter, string> = { all: "All", tools: "Tools", text: "Text", errors: "Errors" };
 
 function RunningNow() {
   const active = useLiveState(selectActive);
   const offline = useStreamStatus() === "offline";
   return (
-    <Panel title={offline ? "Running when last seen" : "Running now"}>
-      <RunList runs={[...active.values()]} />
+    <Panel title={offline ? "Running when last seen" : "Running now"} flush>
+      {active.size ? <RunList active={[...active.values()]} /> : <EmptyState>Nothing is running.</EmptyState>}
     </Panel>
   );
 }
 
-export function Live() {
+export function Live({ route }: ViewProps) {
   // Deferred: a click or a key press comes before the next batch of events.
   const live = useDeferredValue(useLiveState(selectFeed));
+  const connecting = useStreamStatus() === "connecting";
   const clear = useClearFeed();
-  const [filter, setFilter] = useState<FeedFilter>("all");
-  const [session, setSession] = useState("");
+  const [filter, setFilter] = useChoice(route, "show", FILTERS);
+  const [session, setSession] = useFilter(route, "conversation");
   // Paused: keep showing the feed as it was, so reading is not interrupted.
   const [frozen, setFrozen] = useState<readonly LiveEvent[] | null>(null);
   const feed = frozen ?? live;
@@ -39,18 +39,27 @@ export function Live() {
     () => visibleFeed(feed, { filter, ...(session ? { session } : {}), limit: 300 }),
     [feed, filter, session],
   );
-  const newestFrozen = frozen?.[0]?.seq ?? 0;
-  const newer = frozen ? live.filter((event) => event.seq > newestFrozen && event.type !== "turn").length : 0;
   // The chosen one stays on the list when its events are gone: without it the select would say "All conversations".
+  const tasks = useTasks();
+  const name = useSessionName();
   const sessions = [...new Set([...feedSessions(live), ...(session ? [session] : [])])];
+  // All of it at once: the tasks would push the activity down when they came later.
+  if (tasks.isPending || (connecting && live.length === 0)) return <ScreenSkeleton />;
   return (
-    <div className="grid cols-main">
+    <div className="grid">
+      <RunningNow />
+      <TaskList />
       <Panel
-        title="Activity stream"
+        title="Activity"
         flush
         actions={
           <>
-            <Tabs<FeedFilter> label="Event kind" options={FILTERS} value={filter} onChange={setFilter} />
+            <Tabs<FeedFilter>
+              label="Kind of event"
+              options={FILTERS.map((value) => ({ value, label: FILTER_LABELS[value] }))}
+              value={filter}
+              onChange={setFilter}
+            />
             <select
               aria-label="Filter by conversation"
               value={session}
@@ -59,7 +68,7 @@ export function Live() {
               <option value="">All conversations</option>
               {sessions.map((key) => (
                 <option key={key} value={key}>
-                  {key}
+                  {name(key)}
                 </option>
               ))}
             </select>
@@ -69,7 +78,7 @@ export function Live() {
               icon={frozen ? <IconPlay /> : <IconPause />}
               onClick={() => setFrozen(frozen ? null : live)}
             >
-              {frozen ? `Resume${newer > 0 ? ` (${newer} new)` : ""}` : "Pause scroll"}
+              {frozen ? "Resume updates" : "Pause updates"}
             </Button>
             <Button
               size="small"
@@ -79,7 +88,7 @@ export function Live() {
                 clear();
               }}
             >
-              Clear
+              Clear activity
             </Button>
           </>
         }
@@ -87,13 +96,9 @@ export function Live() {
         <Feed
           events={events}
           feed={feed}
-          empty={filter === "all" && !session ? undefined : "Nothing matches this filter yet."}
+          empty={filter === "all" && !session ? "No activity yet." : "Nothing matches this filter yet."}
         />
       </Panel>
-      <div className="stack">
-        <RunningNow />
-        <TaskList />
-      </div>
     </div>
   );
 }

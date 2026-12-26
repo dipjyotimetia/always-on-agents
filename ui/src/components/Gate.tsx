@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useAuth } from "../lib/auth.js";
+import { Field } from "./form.js";
 import { Button } from "./primitives.js";
 
 export function Gate() {
@@ -23,25 +24,25 @@ export function Gate() {
         }}
       >
         <span className="mark mark-big" aria-hidden="true" />
-        <div>
-          <h1>{name}</h1>
-          <p className="muted">
-            {!whoami
-              ? "Waiting for the agent."
-              : !allowed
-                ? "Sign in through localhost or Tailscale Serve."
-                : password
-                  ? "Sign in to the control panel."
-                  : "Use APPROVAL_SECRET or run nightporter auth setup to create a password."}
-          </p>
-        </div>
+        <h1>{name}</h1>
+        {!whoami ? (
+          <p className="muted">Waiting for the agent.</p>
+        ) : !allowed ? (
+          <p className="muted">Sign in through localhost or Tailscale Serve.</p>
+        ) : null}
         {error ? (
           <p className="gate-error" role="alert">
             {error}
           </p>
         ) : null}
-        <label className="field">
-          <span>{password ? "Password" : "Operator secret"}</span>
+        <Field
+          label={password ? "Password" : "Operator secret"}
+          help={
+            whoami && !password
+              ? "The value of APPROVAL_SECRET. To use a password instead, run nightporter auth setup on the agent's machine."
+              : undefined
+          }
+        >
           <input
             type="password"
             autoComplete="current-password"
@@ -53,20 +54,19 @@ export function Gate() {
             value={secret}
             onChange={(event) => setSecret(event.target.value)}
           />
-        </label>
+        </Field>
         <Button type="submit" variant="primary" size="large" disabled={!allowed || state.phase === "loading"}>
-          Unlock
+          Sign in
         </Button>
         {whoami?.tailscale.enabled ? (
           <p className="muted small">
-            Tailscale sign-in is enabled. Open this page through your tailnet address
             {whoami.tailscale.hostname ? (
               <>
-                {" "}
-                (<span className="mono">{whoami.tailscale.hostname}</span>)
+                Open <span className="mono wrap">{whoami.tailscale.hostname}</span> to sign in with Tailscale.
               </>
-            ) : null}{" "}
-            as a listed user to sign in automatically.
+            ) : (
+              "Open this page at its tailnet address to sign in with Tailscale."
+            )}
           </p>
         ) : null}
       </form>

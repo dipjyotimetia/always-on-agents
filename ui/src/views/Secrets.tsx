@@ -1,10 +1,9 @@
-import type { SecretAuditOutcome } from "../../../src/http/ui/types.js";
 import { Ago } from "../components/Ago.js";
 import { DataTable } from "../components/DataTable.js";
 import { QueryView } from "../components/ErrorState.js";
-import { Badge, KeyValue, Panel, Skeleton, StatusBadge } from "../components/primitives.js";
+import { Badge, Panel, ScreenSkeleton, Status } from "../components/primitives.js";
 import { bool, isRecord, str, strings } from "../lib/guards.js";
-import { plural } from "../lib/format.js";
+import { DECISIONS } from "../lib/format.js";
 import { useSecrets } from "../lib/queries.js";
 import { serverNow } from "../lib/server-time.js";
 import { sessionHref } from "../lib/route.js";
@@ -14,22 +13,18 @@ function AllowedUse({ entry }: { entry: Record<string, unknown> }) {
   const http = entry["http"];
   const command = entry["command"];
   const browser = entry["browser"];
-  return (
-    <span className="chips">
-      {isRecord(http) ? (
-        <Badge tone="info">{`${strings(http["methods"]).join(",") || "GET"} ${strings(http["urls"]).join(" ")}`}</Badge>
-      ) : null}
-      {isRecord(command) ? (
-        <Badge tone="info">{`${str(command, "env") ?? "env"} for ${str(command, "pattern") ?? "?"}${bool(command, "network") ? " (network)" : ""}`}</Badge>
-      ) : null}
-      {isRecord(browser) ? <Badge tone="info">{`sign in at ${strings(browser["origins"]).join(" ")}`}</Badge> : null}
-      {!isRecord(http) && !isRecord(command) && !isRecord(browser) ? <span className="muted">—</span> : null}
-    </span>
-  );
-}
-
-function outcomeTone(outcome: SecretAuditOutcome) {
-  return outcome === "used" ? "ok" : outcome === "requested" ? "warn" : "bad";
+  const uses = [
+    isRecord(http) ? `${strings(http["methods"]).join(", ") || "GET"} ${strings(http["urls"]).join(" ")}` : "",
+    isRecord(command)
+      ? `${str(command, "env") ?? "env"} for ${str(command, "pattern") ?? "?"}${bool(command, "network") ? " (network)" : ""}`
+      : "",
+    isRecord(browser) ? `sign in at ${strings(browser["origins"]).join(" ")}` : "",
+  ].filter(Boolean);
+  return uses.map((use) => (
+    <p key={use} className="wrap">
+      {use}
+    </p>
+  ));
 }
 
 /** An entry past its date is refused, whatever its row still says. */
@@ -39,41 +34,28 @@ const vaultStatus = ({ status, expiresAt }: { status: string; expiresAt: string 
 export function Secrets() {
   const secrets = useSecrets();
   return (
-    <QueryView query={secrets} skeleton={<Skeleton lines={8} />}>
+    <QueryView query={secrets} skeleton={<ScreenSkeleton />}>
       {(view) => (
         <div className="grid">
-          <Panel title="Source">
-            <div className="stack">
-              <KeyValue
-                items={[
-                  { term: "Catalog", value: view.path, mono: true },
-                  {
-                    term: "1Password",
-                    value: view.onePassword ? "service account configured" : "not configured (op:// secrets will fail)",
-                  },
-                  {
-                    term: "Local vault",
-                    value: `${plural(view.vault.length, "sealed entry", "sealed entries")}. Catalog refs use vault:name`,
-                  },
-                ]}
-              />
-              {view.error ? (
-                <>
-                  <p className="banner banner-bad">Some of the catalog is not in use.</p>
-                  <pre className="code">{view.error}</pre>
-                </>
-              ) : null}
-            </div>
-          </Panel>
+          {view.error ? (
+            <Panel title="Some secrets are not in use">
+              <pre className="code">{view.error}</pre>
+            </Panel>
+          ) : null}
           <Panel
-            title="Catalog"
+            title="Secrets the agent may use"
             flush
-            actions={<span className="hint">Values are never shown here or to the agent</span>}
+            help={`They are listed in ${view.path}. Their values are never shown, here or to the agent.`}
           >
+            {!view.onePassword && view.catalog.some((entry) => str(entry, "ref")?.startsWith("op://")) ? (
+              <p className="banner banner-warn">
+                1Password is not set up, so a secret with an op:// reference cannot be used.
+              </p>
+            ) : null}
             <DataTable
               rows={view.catalog}
               rowKey={(entry) => str(entry, "name") ?? JSON.stringify(entry)}
-              empty="No secrets. Add DATA_DIR/secrets.json."
+              empty={`No secrets yet. Add them in ${view.path}.`}
               columns={[
                 { header: "Name", className: "mono", render: (entry) => str(entry, "name") ?? "" },
                 { header: "Reference", className: "mono wrap", render: (entry) => str(entry, "ref") ?? "" },
@@ -82,64 +64,60 @@ export function Secrets() {
                   header: "Approval",
                   render: (entry) => {
                     const approval = str(entry, "approval") ?? "";
-                    return <StatusBadge status={approval} tone={approval === "ask" ? "ok" : "warn"} />;
+                    return approval === "ask" ? DECISIONS.ask : <Badge tone="warn">used without asking</Badge>;
                   },
                 },
                 { header: "Description", className: "wrap", render: (entry) => str(entry, "description") ?? "" },
               ]}
             />
           </Panel>
-          <Panel
-            title="Local vault"
-            flush
-            actions={<span className="hint">Sealed with nightporter vault put. Values are never shown</span>}
-          >
-            <DataTable
-              rows={view.vault}
-              rowKey={(entry) => entry.name}
-              empty="No sealed entries."
-              columns={[
-                { header: "Name", className: "mono", render: (entry) => entry.name },
-                { header: "Kind", render: (entry) => <Badge>{entry.kind}</Badge> },
-                { header: "Label", className: "wrap", render: (entry) => entry.label },
-                { header: "Version", num: true, render: (entry) => entry.version },
-                {
-                  header: "Expires",
-                  className: "nowrap",
-                  render: (entry) => (entry.expiresAt ? <Ago at={entry.expiresAt} /> : "never"),
-                },
-                {
-                  header: "Status",
-                  render: (entry) => (
-                    <StatusBadge status={vaultStatus(entry)} tone={vaultStatus(entry) === "active" ? "ok" : "warn"} />
-                  ),
-                },
-              ]}
-            />
-          </Panel>
-          <Panel title="Access log" flush>
-            <DataTable
-              wide
-              rows={view.audit}
-              rowKey={(row) => row.id}
-              empty="No secret has been requested yet."
-              columns={[
-                { header: "When", className: "nowrap muted", render: (row) => <Ago at={row.at} /> },
-                { header: "Secret", className: "mono", render: (row) => row.secret },
-                {
-                  header: "Outcome",
-                  render: (row) => <StatusBadge status={row.outcome} tone={outcomeTone(row.outcome)} />,
-                },
-                { header: "Target", className: "mono wrap", render: (row) => row.target },
-                {
-                  header: "Conversation",
-                  className: "wrap",
-                  render: (row) => <a href={sessionHref(row.sessionKey)}>{row.sessionKey}</a>,
-                },
-                { header: "Detail", className: "small wrap", render: (row) => row.detail ?? "" },
-              ]}
-            />
-          </Panel>
+          {view.vault.length ? (
+            <Panel
+              title="Kept in the vault"
+              flush
+              help="Sealed on the agent's machine with nightporter vault put. A reference to one is written vault:name."
+            >
+              <DataTable
+                rows={view.vault}
+                rowKey={(entry) => entry.name}
+                empty="Nothing in the vault."
+                columns={[
+                  { header: "Name", className: "mono", render: (entry) => entry.name },
+                  { header: "What it is", className: "wrap", render: (entry) => entry.label },
+                  {
+                    header: "Expires",
+                    className: "nowrap",
+                    render: (entry) => {
+                      const status = vaultStatus(entry);
+                      if (status !== "active") return <Badge tone="warn">{status}</Badge>;
+                      return entry.expiresAt ? <Ago at={entry.expiresAt} /> : "never";
+                    },
+                  },
+                ]}
+              />
+            </Panel>
+          ) : null}
+          {view.audit.length ? (
+            <Panel title="Use of secrets" flush>
+              <DataTable
+                wide
+                rows={view.audit}
+                rowKey={(row) => row.id}
+                columns={[
+                  { header: "Secret", className: "mono", render: (row) => row.secret },
+                  { header: "Outcome", render: (row) => <Status status={row.outcome} /> },
+                  { header: "Target", className: "mono wrap", render: (row) => row.target },
+                  {
+                    header: "Conversation",
+                    className: "wrap",
+                    render: (row) => <a href={sessionHref(row.sessionKey)}>{row.title ?? row.sessionKey}</a>,
+                  },
+                  { header: "Detail", className: "small wrap", render: (row) => row.detail ?? "" },
+                  { header: "When", className: "nowrap muted", render: (row) => <Ago at={row.at} /> },
+                ]}
+              />
+            </Panel>
+          ) : null}
         </div>
       )}
     </QueryView>

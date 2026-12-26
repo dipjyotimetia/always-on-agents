@@ -206,7 +206,7 @@ export type ApprovalRow = {
 export const MAX_DENIAL_REASON = 1_000;
 
 /** What the operator should know before deciding, besides the call itself. */
-export type ApprovalContext = {
+export type ApprovalContext = Titled & {
   /** The session has read untrusted content, which may have shaped the call. */
   tainted: boolean;
   /** Something the arguments do not show, such as that a routine would be replaced. */
@@ -232,7 +232,10 @@ export type AlertTestResponse = AlertsView & { ok: boolean; message: string };
 
 /* ---------- schedules ---------- */
 
-export type TimerRow = {
+/** What the conversation is about, as in the list of conversations; null when only its key names it. */
+type Titled = { title: string | null };
+
+export type TimerRow = Titled & {
   id: number;
   kind: string;
   dueAt: string;
@@ -497,7 +500,7 @@ export type SuspicionFlag = (typeof SUSPICION_FLAGS)[number];
 export const TOOL_CALL_FILTERS = ["all", "flagged", "denied"] as const;
 export type ToolCallShow = (typeof TOOL_CALL_FILTERS)[number];
 
-export type ToolCallRow = {
+export type ToolCallRow = Titled & {
   id: number;
   at: string;
   sessionKey: string;
@@ -545,13 +548,13 @@ export type SecretsView = {
   /** Catalog entries; read with guards, since their shape follows secrets.json. */
   catalog: JsonObject[];
   error: string | null;
-  audit: SecretAccessRow[];
+  audit: (SecretAccessRow & Titled)[];
   vault: VaultEntryView[];
 };
 
 /* ---------- logs ---------- */
 
-export type EventRow = {
+export type EventRow = Titled & {
   id: number;
   source: string;
   sourceId: string;
@@ -806,12 +809,10 @@ export type BacklogMetrics = {
   suspiciousCalls: number;
 };
 
-export type SnapshotRunRow = {
+export type SnapshotRunRow = Titled & {
   id: number;
   sessionKey: string | null;
   outcome: string;
-  tokensIn: number | null;
-  tokensOut: number | null;
   createdAt: string;
 };
 
@@ -830,10 +831,7 @@ export type DashboardSnapshot = {
   runs: SnapshotRunRow[];
   /** The newest calls that wait for a decision; metrics.deferredPending counts them all. */
   approvals: ApprovalRow[];
-  usage: Pick<UsageResponse, "days" | "totals">;
   mcp: { servers: PublicMcpServer[]; elicitations: PublicElicitation[]; local: LocalMcpServers };
-  goals: { active: number; total: number };
-  offers: { open: number };
   /** Skills the agent proposed that wait for a decision. */
   pendingSkills: number;
   plugins: PluginProblem[];
