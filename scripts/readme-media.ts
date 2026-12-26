@@ -766,7 +766,7 @@ const scenes: Record<string, (stage: Stage) => Promise<void>> = {
     await pause(500);
     await press(page, page.getByRole("textbox", { name: /^Events/ }));
     await page.getByRole("textbox", { name: /^Events/ }).pressSequentially("pipeline, issue.open", { delay: 45 });
-    await press(page, page.getByRole("button", { name: "Add webhook" }));
+    await press(page, page.getByRole("region", { name: "New webhook" }).getByRole("button", { name: "Add webhook" }));
     await page.locator(".secret-once").waitFor({ timeout: 8_000 });
     await pause(2_600);
     await press(page, page.getByRole("link", { name: /New routine for these events/ }));

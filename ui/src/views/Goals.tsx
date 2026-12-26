@@ -99,10 +99,7 @@ function GoalDetail({
     if (status === "completed" || status === "abandoned") {
       const ok = await confirm({
         title: status === "completed" ? `Mark ${goal.slug} completed?` : `Abandon ${goal.slug}?`,
-        body:
-          status === "completed"
-            ? "The agent stops working on it. You can resume it later."
-            : "The agent stops working on it. You can resume it later.",
+        body: "The agent stops working on it. You can resume it later.",
         confirm: status === "completed" ? "Mark completed" : "Abandon goal",
         tone: status === "completed" ? "primary" : "danger",
       });

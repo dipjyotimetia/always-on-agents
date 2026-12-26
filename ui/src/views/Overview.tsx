@@ -46,22 +46,14 @@ export function Overview() {
   const dashboard = useDashboard();
   return (
     <QueryView query={dashboard} skeleton={<ScreenSkeleton />}>
-      {(d) => {
-        const notices = attention(d);
-        const waiting = d.approvals.length + notices.length > 0;
-        return (
-          <div className="grid">
-            <Panel title="Waiting for you" flush>
-              {waiting ? (
-                <WaitingList approvals={d.approvals} total={d.metrics.deferredPending} notices={notices} />
-              ) : (
-                <EmptyState>Nothing waits for you.</EmptyState>
-              )}
-            </Panel>
-            <Runs ended={d.runs} />
-          </div>
-        );
-      }}
+      {(d) => (
+        <div className="grid">
+          <Panel title="Waiting for you" flush>
+            <WaitingList approvals={d.approvals} total={d.metrics.deferredPending} notices={attention(d)} />
+          </Panel>
+          <Runs ended={d.runs} />
+        </div>
+      )}
     </QueryView>
   );
 }

@@ -58,7 +58,7 @@ nightporter update              # install it
 nightporter update --rollback   # back to the version before
 ```
 
-The control UI shows the running version at the bottom of the sidebar. When a newer release is out, *Overview* says so, and *System > Version and updates* lists what changed since yours with the command for your kind of installation. If you have not updated a day after a release, the agent also sends you one message. It asks GitHub every six hours; turn that off with `UPDATE_CHECK=false`.
+*System > Version* in the control UI shows the running version. When a newer release is out, *Overview* and the sidebar say so, and that panel lists what changed since yours with the command for your kind of installation. If you have not updated a day after a release, the agent also sends you one message. It asks GitHub every six hours; turn that off with `UPDATE_CHECK=false`.
 
 An update downloads the release, checks it against its published checksum, and asks it to open your settings and database before anything changes. Then it makes a verified backup, waits up to 15 minutes for running work, replaces the executable, restarts the background service and watches it. If the new version does not start, the old one is put back and started again. The previous executable stays next to the new one as `nightporter.previous`, also when an update is undone; if the machine loses power halfway, `nightporter.previous update --rollback` is the way back. A release that cannot open your data is refused, and the control UI says so before you try. If a new version has already moved the data to a new format and then does not start, the database from just before the update is put back with the old version.
 

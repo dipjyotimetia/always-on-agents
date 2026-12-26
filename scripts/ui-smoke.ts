@@ -579,6 +579,8 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await last.getByRole("button", { name: "Deny", exact: true }).press("Enter");
   await last.waitFor({ state: "detached", timeout: 8_000 });
   if (!(await page.locator(".row-cover:focus").count())) fail("approvals: a decision lost the focus");
+  if (await page.locator(".row-cover[aria-expanded='true']").count())
+    fail("approvals: another call opened by itself after a decision");
 
   // A denial can say why, and the history keeps the reason.
   createDeferredCall(runtime.db, { sessionKey: "ui:disk", toolName: "run_command", args: { command: "rm smoke.log" } });
@@ -770,7 +772,8 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await page.getByRole("textbox", { name: "Address" }).fill("https://notes.example/mcp");
   await page.getByLabel("Sign-in").selectOption("bearer");
   await page.getByRole("textbox", { name: "Token" }).fill("smoke-notes-token");
-  await page.getByRole("button", { name: "Add server" }).click();
+  // The list has a button with the same name, which opens this form.
+  await page.getByRole("region", { name: "New MCP server" }).getByRole("button", { name: "Add server" }).click();
   await toast("Saved notes");
   await page.waitForURL(/#\/mcp\/[0-9a-f-]{36}$/, { timeout: 8_000 });
   await page.getByRole("region", { name: "MCP server notes" }).getByLabel("Approval").selectOption("always");
@@ -837,10 +840,7 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await page.waitForURL(/#\/schedules\/build-watch$/, { timeout: 8_000 });
   insertEvent(runtime.db, { source: "ci", sourceId: "smoke:ci", payload: { status: "Failed" } });
   runtime.wake.signal();
-  await page
-    .getByRole("row", { name: /ephemeral:/ })
-    .first()
-    .waitFor({ timeout: 8_000 });
+  await page.locator(".panel", { hasText: "Recent runs" }).locator("tbody tr").first().waitFor({ timeout: 8_000 });
   await page.getByLabel("At most, per hour", { exact: true }).fill("2");
   await page.getByRole("button", { name: "Save changes" }).click();
   await page.locator(".toast", { hasText: "Saved build-watch" }).nth(1).waitFor({ timeout: 8_000 });
@@ -873,7 +873,7 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await page.getByRole("combobox", { name: /^Service/ }).selectOption("gitlab");
   await page.getByRole("textbox", { name: /^Events/ }).fill("pipeline, issue.open");
   await shot(page, "action-webhook-form", true);
-  await page.getByRole("button", { name: "Add webhook" }).click();
+  await page.getByRole("region", { name: "New webhook" }).getByRole("button", { name: "Add webhook" }).click();
   await toast("Saved gitlab");
   await page.waitForURL(/#\/webhooks\/gitlab$/, { timeout: 8_000 });
   await page.getByText("Give the service this secret now.").waitFor({ timeout: 4_000 });
@@ -970,6 +970,18 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await page.getByRole("button", { name: "Discard changes" }).click();
   if ((await page.getByLabel("Instruction", { exact: true }).inputValue()) !== "")
     fail("schedules: did not discard the edits");
+
+  // A search in the address is used, also when the screen is open already, and what is typed is put there.
+  await page.goto(`${base}/ui#/logs?q=first-search`);
+  await settle(page);
+  const search = page.getByLabel("Search events");
+  if ((await search.inputValue()) !== "first-search") fail("logs: a search in the address is not used");
+  await page.goto(`${base}/ui#/logs?q=second-search`);
+  await page.waitForTimeout(1_000);
+  if ((await search.inputValue()) !== "second-search" || !page.url().endsWith("?q=second-search"))
+    fail("logs: a new address did not replace the search");
+  await search.fill("third");
+  await page.waitForURL(/#\/logs\?q=third$/, { timeout: 4_000 }).catch(() => fail("logs: the address has no search"));
 
   // The audit log holds all of it, and checks out.
   await page.goto(`${base}/ui#/audit`);

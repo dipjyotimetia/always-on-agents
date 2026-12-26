@@ -449,7 +449,18 @@ function RoutineDetail({
       <div>{back}</div>
       <Panel
         title={managed?.name ?? routine?.name ?? "New routine"}
-        actions={routine ? <RoutineActions routine={routine} /> : undefined}
+        actions={
+          routine ? (
+            <>
+              <RoutineActions routine={routine} />
+              {managed ? null : (
+                <Button size="small" variant="danger" disabled={remove.isPending} onClick={() => void askRemove()}>
+                  Delete routine
+                </Button>
+              )}
+            </>
+          ) : undefined
+        }
       >
         <div className="stack-large">
           {routine?.status === "cancelled" ? (
@@ -475,13 +486,6 @@ function RoutineDetail({
               onSaved={(saved) => navigate({ view: "schedules", param: saved })}
             />
           )}
-          {routine && !managed ? (
-            <div className="actions">
-              <Button variant="danger" disabled={remove.isPending} onClick={() => void askRemove()}>
-                Delete routine
-              </Button>
-            </div>
-          ) : null}
         </div>
       </Panel>
       {/* Gone while it is being deleted: a refresh would ask for the history of a routine that no longer exists. */}

@@ -146,7 +146,9 @@ function Today() {
   );
 }
 
-function UsageBody({ usage, days }: { usage: UsageResponse; days: number }) {
+/** The days are those of the figures: the ones from before stay while another range loads. */
+function UsageBody({ usage }: { usage: UsageResponse }) {
+  const { days } = usage;
   return (
     <>
       <Panel
@@ -176,8 +178,7 @@ function UsageBody({ usage, days }: { usage: UsageResponse; days: number }) {
 
 export function Usage({ route }: ViewProps) {
   const [range, setRange] = useChoice(route, "days", RANGES, "14");
-  const days = Number(range);
-  const usage = useUsage(days);
+  const usage = useUsage(Number(range));
   const wallet = useWallet();
   const dashboard = useDashboard();
   // All of it at once: a panel that came later would push the others down.
@@ -194,7 +195,7 @@ export function Usage({ route }: ViewProps) {
         />
       </div>
       <QueryView query={usage} skeleton={null}>
-        {(data) => <UsageBody usage={data} days={days} />}
+        {(data) => <UsageBody usage={data} />}
       </QueryView>
       <QueryView query={wallet} skeleton={null}>
         {(data) => <WalletPanel wallet={data} />}

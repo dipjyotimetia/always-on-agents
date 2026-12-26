@@ -44,11 +44,24 @@ export function useFilter(route: Route, key: string): [string, (next: string) =>
   return [route.query?.[key] ?? "", (next) => setQuery(route.view, key, next)];
 }
 
-/** A search box: what is typed, what it settled on, and the setter. The address follows, also when an entry of the list is opened. */
+/**
+ * A search box: what is typed, what it settled on, and the setter. The address follows, also when an entry of the list
+ * is opened, which leaves the search out. A search that comes with a new address, such as a bookmark's, replaces it.
+ */
 export function useSearch(route: Route): { typed: string; settled: string; search(text: string): void } {
-  const [typed, search] = useState(route.query?.["q"] ?? "");
+  const asked = route.query?.["q"] ?? "";
+  const [typed, search] = useState(asked);
   const settled = useDebounced(typed.trim());
-  useEffect(() => setQuery(route.view, "q", settled), [route, settled]);
+  const [seen, setSeen] = useState(asked);
+  if (asked !== seen) {
+    setSeen(asked);
+    // What this hook wrote itself is what the box settled on; more may be typed by now.
+    if (asked && asked !== settled) search(asked);
+  }
+  const done = typed.trim() === settled;
+  useEffect(() => {
+    if (done) setQuery(route.view, "q", settled);
+  }, [route, settled, done]);
   return { typed, settled, search };
 }
 

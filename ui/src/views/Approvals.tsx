@@ -2,7 +2,7 @@ import { Ago } from "../components/Ago.js";
 import { AlertsPanel } from "../components/AlertsPanel.js";
 import { DataTable } from "../components/DataTable.js";
 import { QueryView } from "../components/ErrorState.js";
-import { Badge, Disclosure, EmptyState, JsonBlock, Panel, ScreenSkeleton } from "../components/primitives.js";
+import { Badge, Disclosure, JsonBlock, Panel, ScreenSkeleton } from "../components/primitives.js";
 import { WaitingList } from "../components/WaitingList.js";
 import { decidedBy, describeCall } from "../lib/describe-call.js";
 import { useApprovals, useMcpNames } from "../lib/queries.js";
@@ -25,11 +25,7 @@ export function Approvals() {
         return (
           <div className="grid">
             <Panel title="Waiting for you" flush>
-              {pending.length ? (
-                <WaitingList approvals={pending} whole />
-              ) : (
-                <EmptyState>Nothing waits for you.</EmptyState>
-              )}
+              <WaitingList approvals={pending} whole />
             </Panel>
             {history.length ? (
               <Panel
@@ -44,7 +40,6 @@ export function Approvals() {
                 <DataTable
                   rows={history}
                   rowKey={(row) => row.id}
-                  empty="No decisions yet."
                   opens
                   columns={[
                     {

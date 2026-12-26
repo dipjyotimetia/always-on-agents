@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import { Ago } from "./Ago.js";
 import { ApprovalDetails, type ApprovalItem } from "./ApprovalCard.js";
-import { Badge, Button } from "./primitives.js";
+import { Badge, Button, EmptyState } from "./primitives.js";
 import type { Notice } from "../lib/attention.js";
 import { describeCall } from "../lib/describe-call.js";
 import { useMcpNames } from "../lib/queries.js";
@@ -78,8 +78,12 @@ export function WaitingList({
 }) {
   const [open, setOpen] = useState<string | null>(() => approvals[0]?.id ?? null);
   const [all, setAll] = useState(whole === true);
-  const calls = all ? approvals : approvals.slice(0, FIRST_APPROVALS);
+  // New calls come first: one that is being read stays, however many arrive.
+  const reading = approvals.findIndex((item) => item.id === open);
+  const calls = all ? approvals : approvals.slice(0, Math.max(FIRST_APPROVALS, reading + 1));
   const others = all ? notices : notices.slice(0, FIRST_NOTICES);
+  // Said here and not by the page: the list has to stay, or it would forget that a decision was made.
+  if (approvals.length + notices.length === 0) return <EmptyState>Nothing waits for you.</EmptyState>;
   return (
     <>
       <ul className="rows">

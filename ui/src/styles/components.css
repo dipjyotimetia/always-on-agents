@@ -428,7 +428,8 @@
 .table th {
   position: sticky;
   top: 0;
-  z-index: 1;
+  /* Above the links and buttons of rows that open. */
+  z-index: 2;
   background: var(--solid);
   color: var(--muted);
   font-size: 12.5px;
