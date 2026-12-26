@@ -1123,7 +1123,7 @@ async function stopRuns(page: Page, base: string, runtime: Runtime, label: strin
   } finally {
     brain.complete = answer;
   }
-  await page.getByRole("button", { name: "Stop and send now" }).click();
+  await page.getByRole("button", { name: "Stop and send now", exact: true }).click();
   await page.locator(".toast", { hasText: "Stopped. The agent reads your message next." }).waitFor({ timeout: 8_000 });
   await page
     .locator(".msg-agent", { hasText: `Only this week, please (${label})` })
