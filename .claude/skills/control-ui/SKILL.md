@@ -7,7 +7,7 @@ description: The rules for Nightporter's control UI. Text, layout, behaviour, wh
 
 One person runs an agent from this UI, often on a phone. Each screen shows what they act on and nothing else.
 
-`docs/control-ui-design.md` (sections 7, 8 and 14 to 17) says how the UI is built and why. This skill says what every change has to meet.
+`docs/control-ui-design.md` (sections 7, 8 and 14 to 17) says how the UI is built and why. This skill is the short version for every change. Read section 17 too before you add a form, an action, a list or text that the agent wrote.
 
 ## Steps
 
@@ -92,8 +92,10 @@ Shorten their words and keep the fact.
 | Loading, an error or the data | `QueryView`, with `ScreenSkeleton` for a whole screen |
 | More of a list the server pages | `LoadMore`, and `SearchBox` with `useSearch` to search on the server |
 | A tab or filter in the address | `useChoice` for a few choices, `useFilter` for any value |
-| A change | `useAction`, with a toast |
+| A change | `useAction`, which shows a toast. Pass `refused` when a successful answer can still be a no, or the failure gets a green tick |
 | A question before a step that cannot be undone | `useConfirm` with `tone: "danger"` |
+| A reply from the agent | `Markdown`, only in a conversation. What the operator decides on is shown exactly as stored |
+| A box that scrolls | `useScrollFocus`, so the keyboard can reach it |
 | Bars, a limit, a time | `BarChart`, `LimitMeter`, `Ago` |
 
 They are in `ui/src/components/`, and the hooks in `ui/src/lib/`. Words for states, times, money and sizes come from `ui/src/lib/format.ts`. Colours, space and radii come from `ui/src/styles/tokens.css`; never write a new colour in a rule.
