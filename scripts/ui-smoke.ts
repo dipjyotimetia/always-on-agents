@@ -828,12 +828,12 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   await settle(page);
   await page.getByRole("link", { name: "New routine" }).click();
   await page.getByLabel("Name", { exact: true }).fill("build-watch");
-  await page.getByLabel("Runs", { exact: true }).selectOption("event");
+  await page.getByRole("combobox", { name: "Runs" }).selectOption("event");
   await page.getByLabel("Event source", { exact: true }).fill("ci");
   await page.getByRole("button", { name: "Add a condition" }).click();
   await page.getByLabel("Field", { exact: true }).fill("status");
   await page.getByLabel("Value", { exact: true }).fill("failed");
-  await page.getByLabel("Instruction", { exact: true }).fill("Find out why the build failed and tell me in two lines.");
+  await page.getByRole("textbox", { name: "Instruction" }).fill("Find out why the build failed and tell me in two lines.");
   await shot(page, "action-routine-form", true);
   await page.getByRole("button", { name: "Create routine" }).click();
   await toast("Saved build-watch");
@@ -960,15 +960,15 @@ async function exercise(page: Page, base: string, runtime: Runtime, ids: Seeded)
   // Edits in a form that is not saved are still there after a look elsewhere, until they are discarded.
   await page.goto(`${base}/ui#/schedules/new%20routine`);
   await settle(page);
-  await page.getByLabel("Instruction", { exact: true }).fill("half an instruction");
+  await page.getByRole("textbox", { name: "Instruction" }).fill("half an instruction");
   await page.goto(`${base}/ui#/usage`);
   await settle(page);
   await page.goto(`${base}/ui#/schedules/new%20routine`);
   await settle(page);
-  if ((await page.getByLabel("Instruction", { exact: true }).inputValue()) !== "half an instruction")
+  if ((await page.getByRole("textbox", { name: "Instruction" }).inputValue()) !== "half an instruction")
     fail("schedules: lost the edits");
   await page.getByRole("button", { name: "Discard changes" }).click();
-  if ((await page.getByLabel("Instruction", { exact: true }).inputValue()) !== "")
+  if ((await page.getByRole("textbox", { name: "Instruction" }).inputValue()) !== "")
     fail("schedules: did not discard the edits");
 
   // A search in the address is used, also when the screen is open already, and what is typed is put there.
